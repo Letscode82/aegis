@@ -27,7 +27,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       assertUserCanDo(user, Permission.ContractsApprove);
       const b = req.body ?? {};
       const paperType = (PAPER_TYPES as readonly string[]).includes(b.paperType) ? b.paperType : "THEIR_PAPER";
-      const review = await startContractReview(user.organizationId, contractId, { paperType, perspective: b.perspective ?? null }, actor);
+      const instruction = typeof b.instruction === "string" ? b.instruction.slice(0, 600) : null;
+      const review = await startContractReview(user.organizationId, contractId, { paperType, perspective: b.perspective ?? null, instruction }, actor);
       return res.status(200).json({ ok: true, review });
     }
     res.setHeader("Allow", "GET, POST");
