@@ -142,7 +142,106 @@ export function docxXmlToText(xml: string): string {
 export function extractDocxText(buf: Buffer): string {
   const xmlBuf = readZipEntry(buf, "word/document.xml");
   if (!xmlBuf) throw new DocumentParseError("No word/document.xml in the .docx.");
-  return docxXmlToText(xmlBuf.toString("utf8"));
+  // Default extraction is the ACCEPT-ALL ("clean") view: a counterparty's
+  // tracked deletions (<w:del>/<w:delText>) are removed, insertions kept.
+  // Without this, deleted text leaks back into the body as if it were live —
+  // garbling any marked-up third-party draft.
+  return docxXmlToText(toCleanXml(xmlBuf.toString("utf8")));
+}
+
+// ── Tracked changes & comments (counterparty marks) ──────────────────
+//
+// Third-party paper usually arrives heavily marked — the counterparty's own
+// tracked insertions/deletions and margin comments live in the OOXML as
+// <w:ins>/<w:del>/<w:delText> runs and in word/comments.xml. We parse them so
+// a review can distinguish THEIR marks from clean text: reconstruct the
+// accept-all ("clean") and reject-all ("original") views, and list each change.
+
+export interface DocRevision {
+  type: "insert" | "delete";
+  text: string;
+  author: string | null;
+  date: string | null;
+}
+export interface DocComment {
+  author: string | null;
+  date: string | null;
+  text: string;
+}
+export interface DocxRevisions {
+  /** Accept-all view — the document as the counterparty proposes it. */
+  clean: string;
+  /** Reject-all view — the document before their marks. */
+  original: string;
+  revisions: DocRevision[];
+  comments: DocComment[];
+  hasMarks: boolean;
+}
+
+function xmlAttr(attrs: string, name: string): string | null {
+  const m = new RegExp(`${name}="([^"]*)"`).exec(attrs);
+  return m ? decodeXmlEntities(m[1]!) : null;
+}
+function innerTagText(block: string, tag: string): string {
+  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "g");
+  let m: RegExpExecArray | null;
+  let out = "";
+  while ((m = re.exec(block)) !== null) out += m[1];
+  return decodeXmlEntities(out);
+}
+/** Accept-all: drop tracked deletions entirely, keep insertions' content. */
+function toCleanXml(xml: string): string {
+  return xml
+    .replace(/<w:del\b[^>]*>[\s\S]*?<\/w:del>/g, "")
+    .replace(/<w:delText\b[^>]*>[\s\S]*?<\/w:delText>/g, "");
+}
+/** Reject-all: drop tracked insertions, keep deletions as normal text. */
+function toOriginalXml(xml: string): string {
+  return xml
+    .replace(/<w:ins\b[^>]*>[\s\S]*?<\/w:ins>/g, "")
+    .replace(/<w:delText\b([^>]*)>/g, "<w:t$1>")
+    .replace(/<\/w:delText>/g, "</w:t>");
+}
+
+/** Parse the tracked changes + comments out of a .docx buffer. */
+export function extractDocxRevisions(buf: Buffer): DocxRevisions {
+  const xmlBuf = readZipEntry(buf, "word/document.xml");
+  if (!xmlBuf) throw new DocumentParseError("No word/document.xml in the .docx.");
+  const cBuf = readZipEntry(buf, "word/comments.xml");
+  return parseDocxRevisions(xmlBuf.toString("utf8"), cBuf ? cBuf.toString("utf8") : null);
+}
+
+/** Pure core: parse tracked changes + comments from the raw XML strings. */
+export function parseDocxRevisions(xml: string, commentsXml: string | null = null): DocxRevisions {
+  const revisions: DocRevision[] = [];
+  let m: RegExpExecArray | null;
+  const insRe = /<w:ins\b([^>]*)>([\s\S]*?)<\/w:ins>/g;
+  while ((m = insRe.exec(xml)) !== null) {
+    const text = innerTagText(m[2]!, "w:t");
+    if (text.trim()) revisions.push({ type: "insert", text, author: xmlAttr(m[1]!, "w:author"), date: xmlAttr(m[1]!, "w:date") });
+  }
+  const delRe = /<w:del\b([^>]*)>([\s\S]*?)<\/w:del>/g;
+  while ((m = delRe.exec(xml)) !== null) {
+    const text = innerTagText(m[2]!, "w:delText");
+    if (text.trim()) revisions.push({ type: "delete", text, author: xmlAttr(m[1]!, "w:author"), date: xmlAttr(m[1]!, "w:date") });
+  }
+
+  const comments: DocComment[] = [];
+  if (commentsXml) {
+    const cRe = /<w:comment\b([^>]*)>([\s\S]*?)<\/w:comment>/g;
+    while ((m = cRe.exec(commentsXml)) !== null) {
+      const text = innerTagText(m[2]!, "w:t");
+      if (text.trim()) comments.push({ author: xmlAttr(m[1]!, "w:author"), date: xmlAttr(m[1]!, "w:date"), text });
+    }
+  }
+
+  return {
+    clean: docxXmlToText(toCleanXml(xml)),
+    original: docxXmlToText(toOriginalXml(xml)),
+    revisions,
+    comments,
+    hasMarks: revisions.length > 0 || comments.length > 0,
+  };
 }
 
 // ── PDF → text ───────────────────────────────────────────────────────

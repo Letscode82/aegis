@@ -5,6 +5,7 @@ import { ClauseLibraryModal } from "./clause-library-modal.jsx";
 import { PlaybookEditor } from "./playbook-editor.jsx";
 import { TemplatesModal } from "./templates-modal.jsx";
 import { ImportContractsModal } from "./import-contracts-modal.jsx";
+import { CounterpartyMarksModal } from "./counterparty-marks-modal.jsx";
 import { ObligationsDashboard } from "./obligations-dashboard.jsx";
 import { RenewalsCommandCenter } from "./renewals-command-center.jsx";
 import { KeyDatesCalendar } from "./key-dates-calendar.jsx";
@@ -67,6 +68,7 @@ export function ContractsRepository() {
   const [showReview, setShowReview] = useState(false);
   const [showAiDraft, setShowAiDraft] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showMarks, setShowMarks] = useState(false);
   const [tab, setTab] = useState("contracts"); // "contracts" | "obligations"
   const [reviewCockpit, setReviewCockpit] = useState(false);
 
@@ -167,6 +169,7 @@ export function ContractsRepository() {
           {canManage && <button onClick={() => setShowAiDraft(true)} style={{ padding: "7px 13px", background: "transparent", color: C.pp || C.bl, border: `1px solid ${C.pp || C.bl}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 600, textTransform: "uppercase", cursor: "pointer" }}>✨ Draft with AI</button>}
           {canManage && <button onClick={() => setShowReview(true)} style={{ padding: "7px 13px", background: "transparent", color: C.am, border: `1px solid ${C.am}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 600, textTransform: "uppercase", cursor: "pointer" }}>⇤ Review 3rd-party</button>}
           {canManage && <button onClick={() => setShowImport(true)} style={{ padding: "7px 13px", background: "transparent", color: C.t2, border: `1px solid ${C.br}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 600, textTransform: "uppercase", cursor: "pointer" }}>⇪ Import</button>}
+          {canManage && <button onClick={() => setShowMarks(true)} style={{ padding: "7px 13px", background: "transparent", color: C.am, border: `1px solid ${C.am}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 600, textTransform: "uppercase", cursor: "pointer" }}>⚑ Review marks</button>}
           {canManage && <button onClick={() => setShowAuthor(true)} style={{ padding: "7px 13px", background: C.bl, color: "#fff", border: `1px solid ${C.bl}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 700, textTransform: "uppercase", cursor: "pointer" }}>✎ New contract</button>}
         </div>
       </div>
@@ -314,6 +317,7 @@ export function ContractsRepository() {
       )}
       {showTemplates && <TemplatesModal canManage={canManage} onClose={() => setShowTemplates(false)} />}
       {showImport && <ImportContractsModal onClose={() => setShowImport(false)} onImported={() => load()} />}
+      {showMarks && <CounterpartyMarksModal onClose={() => setShowMarks(false)} onImported={(id) => { load(); if (id) openContract(id); }} />}
       {showAuthor && (
         <AuthorContractModal
           onClose={() => setShowAuthor(false)}
