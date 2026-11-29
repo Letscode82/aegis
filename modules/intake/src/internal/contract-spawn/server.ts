@@ -49,6 +49,17 @@ export function deriveContractType(intakeType: string, description: string | nul
   return "Contract";
 }
 
+/**
+ * Which paper the spawned contract is, derived from the intake type.
+ * "Contract Review" = the counterparty sent us their paper to review →
+ * THIRD_PARTY, run the graded playbook redline as the work product.
+ * "NDA Request" = we draft our own NDA → OUR_PAPER (no inbound review).
+ */
+export function deriveContractPaper(intakeType: string): { origin: "OUR_PAPER" | "THIRD_PARTY"; runReview: boolean } {
+  const isReview = intakeType === "Contract Review";
+  return { origin: isReview ? "THIRD_PARTY" : "OUR_PAPER", runReview: isReview };
+}
+
 /** One-line contract title from the ticket description (first sentence). */
 export function deriveContractTitle(input: {
   type: string;
@@ -107,6 +118,7 @@ export async function maybeSpawnContractForApprovedTicket(
     matterId = row?.matterId ?? null;
   }
 
+  const paper = deriveContractPaper(ticket.type);
   const result = await spawnContractFromIntake(
     {
       organizationId: ticket.organizationId,
@@ -115,6 +127,8 @@ export async function maybeSpawnContractForApprovedTicket(
       contractType,
       description: ticket.description,
       matterId,
+      origin: paper.origin,
+      runReview: paper.runReview,
     },
     { id: actor.id, type: "USER" },
   );
@@ -133,6 +147,8 @@ export async function maybeSpawnContractForApprovedTicket(
       matterId,
       clausesExtracted: result.clauses,
       obligationsExtracted: result.obligations,
+      origin: paper.origin,
+      reviewId: result.reviewId ?? null,
     },
     metadata: { intakeType: ticket.type, source: "intake-storage-api" },
   });
