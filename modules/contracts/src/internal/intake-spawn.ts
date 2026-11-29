@@ -12,10 +12,11 @@
  * extracted clauses/obligations are attributed to the AGENT actor, so the
  * ledger distinguishes the human decision from the machine's analysis.
  */
-import { prisma } from "@aegis/db";
+import { prisma, type ContractOrigin } from "@aegis/db";
 import { createContract, addClause, createObligation } from "./service";
 import { extractContractKnowledge } from "./extract";
 import { snapshotContractVersion } from "./versions";
+import { startContractReview } from "./review";
 
 interface Actor {
   id: string | null;
@@ -91,6 +92,17 @@ export interface SpawnContractFromIntakeInput {
   description?: string | null;
   matterId?: string | null;
   counterpartyId?: string | null;
+  /** Whose paper this is. THIRD_PARTY drives deviation review; defaults to OUR_PAPER. */
+  origin?: ContractOrigin;
+  /**
+   * When true (third-party / opposition paper), run the graded playbook review
+   * right after extraction so the spawned contract already carries the AI's
+   * redline work product for the human to sign off in the Redline workspace.
+   * Best-effort — a review failure never fails the spawn.
+   */
+  runReview?: boolean;
+  /** Review posture passthrough (OUR_SIDE / THEIR_SIDE / MUTUAL). */
+  perspective?: string | null;
 }
 
 export interface SpawnContractResult {
@@ -98,6 +110,8 @@ export interface SpawnContractResult {
   title: string;
   clauses: number;
   obligations: number;
+  /** The graded review id, when a third-party review was run at spawn time. */
+  reviewId?: string | null;
 }
 
 /**
@@ -125,6 +139,7 @@ export async function spawnContractFromIntake(
       counterpartyId: input.counterpartyId ?? null,
       matterId: input.matterId ?? null,
       sourceIntakeTicketId: input.sourceIntakeTicketId,
+      origin: input.origin ?? undefined,
     },
     { id: actor.id, type: actor.type ?? "USER" },
   );
@@ -137,5 +152,21 @@ export async function spawnContractFromIntake(
     { id: actor.id, type: "AGENT" },
   );
 
-  return { contractId: contract.id, title: input.title, clauses: ext.clauses, obligations: ext.obligations };
+  // Third-party paper: run the graded playbook review now so the ticket's work
+  // product is a real redline the reviewer signs off (ties intake → the Redline
+  // workspace). Best-effort: a review failure must never fail the spawn.
+  let reviewId: string | null = null;
+  if (input.runReview) {
+    try {
+      const review = await startContractReview(
+        input.organizationId,
+        contract.id,
+        { paperType: "THEIR_PAPER" },
+        { id: actor.id, type: actor.type ?? "USER" },
+      );
+      reviewId = review.id;
+    } catch { /* review is best-effort; spawn succeeds regardless */ }
+  }
+
+  return { contractId: contract.id, title: input.title, clauses: ext.clauses, obligations: ext.obligations, reviewId };
 }
