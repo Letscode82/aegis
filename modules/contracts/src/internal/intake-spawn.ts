@@ -17,6 +17,7 @@ import { createContract, addClause, createObligation } from "./service";
 import { extractContractKnowledge } from "./extract";
 import { snapshotContractVersion } from "./versions";
 import { startContractReview } from "./review";
+import { getTemplateByKey } from "./templates";
 
 interface Actor {
   id: string | null;
@@ -103,6 +104,14 @@ export interface SpawnContractFromIntakeInput {
   runReview?: boolean;
   /** Review posture passthrough (OUR_SIDE / THEIR_SIDE / MUTUAL). */
   perspective?: string | null;
+  /**
+   * For our-paper drafts: the template key (oKF store) to draft the body from —
+   * e.g. "mutual-nda", "msa-standard". When set and resolvable, the spawned
+   * contract's body IS the approved template (a real first draft), and the
+   * extractor reads that body. Falls back to description-based extraction if the
+   * template is missing. Ignored when `runReview` is set (third-party paper).
+   */
+  templateKey?: string | null;
 }
 
 export interface SpawnContractResult {
@@ -130,6 +139,17 @@ export async function spawnContractFromIntake(
   });
   if (existing) return null;
 
+  // Our-paper draft: resolve the approved template body so the spawned
+  // contract is a real first draft (not a shell extracted from the request
+  // text). Best-effort — a missing template falls back to the description.
+  let templateBody: string | null = null;
+  if (!input.runReview && input.templateKey) {
+    try {
+      const tpl = await getTemplateByKey(input.organizationId, input.templateKey);
+      if (tpl?.body?.trim()) templateBody = tpl.body;
+    } catch { /* fall back to description-based extraction */ }
+  }
+
   const contract = await createContract(
     input.organizationId,
     {
@@ -140,6 +160,7 @@ export async function spawnContractFromIntake(
       matterId: input.matterId ?? null,
       sourceIntakeTicketId: input.sourceIntakeTicketId,
       origin: input.origin ?? undefined,
+      draftText: templateBody ?? undefined,
     },
     { id: actor.id, type: actor.type ?? "USER" },
   );
@@ -147,7 +168,7 @@ export async function spawnContractFromIntake(
   const ext = await extractAndPersistContractKnowledge(
     input.organizationId,
     contract.id,
-    input.description ?? input.title,
+    templateBody ?? input.description ?? input.title,
     input.contractType,
     { id: actor.id, type: "AGENT" },
   );

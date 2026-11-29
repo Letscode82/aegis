@@ -50,14 +50,39 @@ export function deriveContractType(intakeType: string, description: string | nul
 }
 
 /**
- * Which paper the spawned contract is, derived from the intake type.
- * "Contract Review" = the counterparty sent us their paper to review →
- * THIRD_PARTY, run the graded playbook redline as the work product.
- * "NDA Request" = we draft our own NDA → OUR_PAPER (no inbound review).
+ * Which paper the spawned contract is. Taxonomy (A): the request's **paper-side
+ * field** decides — "their paper / third-party / opposition" → THIRD_PARTY, run
+ * the graded playbook redline as the work product; "our paper" → OUR_PAPER,
+ * draft. Falls back to the intake-type heuristic for legacy tickets with no
+ * field set ("Contract Review" → third-party; everything else → our paper).
  */
-export function deriveContractPaper(intakeType: string): { origin: "OUR_PAPER" | "THIRD_PARTY"; runReview: boolean } {
+export function deriveContractPaper(
+  intakeType: string,
+  paperSideField?: string | null,
+): { origin: "OUR_PAPER" | "THIRD_PARTY"; runReview: boolean } {
+  const field = (paperSideField ?? "").toLowerCase().trim();
+  if (field) {
+    const theirs = /their|third|counterpart|opp|inbound|review/.test(field);
+    return { origin: theirs ? "THIRD_PARTY" : "OUR_PAPER", runReview: theirs };
+  }
   const isReview = intakeType === "Contract Review";
   return { origin: isReview ? "THIRD_PARTY" : "OUR_PAPER", runReview: isReview };
+}
+
+/** The approved our-paper template to draft from, by contract type (null = none). */
+export function templateKeyForType(contractType: string): string | null {
+  const t = (contractType || "").toLowerCase();
+  if (/nda|non.?disclosure/.test(t)) return "mutual-nda";
+  if (/master services|\bmsa\b|supply|services|\bcontract\b/.test(t)) return "msa-standard";
+  return null;
+}
+
+/** Pull the paper-side value from a ticket's structured request-field values. */
+function readPaperSide(fieldValues: unknown): string | null {
+  if (!fieldValues || typeof fieldValues !== "object") return null;
+  const v = fieldValues as Record<string, unknown>;
+  const raw = v.paperSide ?? v.paper_side ?? v.paper ?? v.side ?? null;
+  return raw == null ? null : String(raw);
 }
 
 /** One-line contract title from the ticket description (first sentence). */
@@ -111,14 +136,16 @@ export async function maybeSpawnContractForApprovedTicket(
   });
 
   // Resolve the freshest matterId — matter-spawn may have set it earlier
-  // in this same save without updating our in-memory copy.
+  // in this same save without updating our in-memory copy — and the request's
+  // structured field values (for the paper-side field, taxonomy A).
   let matterId = ticket.matterId;
-  if (!matterId) {
-    const row = await prisma.intakeTicket.findUnique({ where: { id: ticket.id }, select: { matterId: true } });
-    matterId = row?.matterId ?? null;
-  }
+  const row = await prisma.intakeTicket.findUnique({
+    where: { id: ticket.id },
+    select: { matterId: true, requestFieldValuesJson: true },
+  });
+  if (!matterId) matterId = row?.matterId ?? null;
 
-  const paper = deriveContractPaper(ticket.type);
+  const paper = deriveContractPaper(ticket.type, readPaperSide(row?.requestFieldValuesJson));
   const result = await spawnContractFromIntake(
     {
       organizationId: ticket.organizationId,
@@ -129,6 +156,7 @@ export async function maybeSpawnContractForApprovedTicket(
       matterId,
       origin: paper.origin,
       runReview: paper.runReview,
+      templateKey: paper.runReview ? null : templateKeyForType(contractType),
     },
     { id: actor.id, type: "USER" },
   );
