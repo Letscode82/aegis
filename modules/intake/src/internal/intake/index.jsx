@@ -1283,7 +1283,7 @@ function CockpitTab({store,cockpit}){
       const num=spawn?.matterNumber||"DRAFT";
       // Linger 6s so the user has time to click through to the new
       // matter / contract — the "one brain" moment of the demo.
-      showToast(<>✓ {current.id} approved{spawn&&<> · <a href={`/matter/${spawn.matterId}`} style={{color:C.cy,textDecoration:"underline"}} onClick={e=>e.stopPropagation()}>Matter {num} created</a></>}{spawnC&&<> · <a href="/?view=contracts" style={{color:C.cy,textDecoration:"underline"}} onClick={e=>e.stopPropagation()}>Contract created</a></>}</>,"gn",6000);
+      showToast(<>✓ {current.id} approved{spawn&&<> · <a href={`/matter/${spawn.matterId}`} style={{color:C.cy,textDecoration:"underline"}} onClick={e=>e.stopPropagation()}>Matter {num} created</a></>}{spawnC&&<> · <a href={`/?contract=${spawnC.contractId}`} style={{color:C.cy,textDecoration:"underline"}} onClick={e=>e.stopPropagation()}>{spawnC.reviewId?"AI redline ready — review & sign off →":"Draft created — open →"}</a></>}</>,"gn",6000);
     } else {
       showToast(`✓ ${current.id} approved + sent`,"gn");
     }
