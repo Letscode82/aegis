@@ -534,6 +534,15 @@ export {
   type AuthorContractResult,
 } from "./src/internal/author";
 
+// Bulk legacy contract import + auto-abstraction (CLM onboarding).
+export {
+  importLegacyContract,
+  abstractContractMetadata,
+  type AbstractedContractMeta,
+  type ImportContractInput,
+  type ImportContractResult,
+} from "./src/internal/import";
+
 // Template placeholder helpers (guided fill) — pure, also used by the author UI.
 export {
   extractTemplatePlaceholders,
