@@ -226,6 +226,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
             </div>
           </div>
         )}
+        {s && <div title={s.engine === "ai" ? "Graded by AI reading the whole document, then gated by your playbook." : "Graded deterministically against your playbook rules — no model in the loop."} style={{ fontSize: 8.5, fontFamily: M, color: C.t3, border: `1px solid ${C.br}`, borderRadius: 4, padding: "2px 7px", letterSpacing: 0.3 }}>⚑ {s.engine === "ai" ? "AI-graded" : "Playbook-graded"}{s.confidence === "low" ? " · low confidence" : ""}</div>}
         <div style={{ flex: 1 }} />
         {s && <div style={{ fontSize: 10, fontFamily: M, color: C.t3 }}>{resolved}/{actionable.length} resolved · {accepted} accepted</div>}
         {editable && <button style={btn("transparent", C.am)} disabled={busy} onClick={acceptAllSafe} title="Accept every fallback-level clause">Accept all safe</button>}
@@ -338,6 +339,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
                   {f.theirPosition && <div style={{ marginTop: 7, fontSize: 10.5, lineHeight: 1.4 }}><span style={{ fontFamily: M, fontSize: 8, color: C.rd }}>THEIRS</span><div style={{ color: C.t3 }}>{f.theirPosition.length > 180 ? f.theirPosition.slice(0, 180) + "…" : f.theirPosition}</div></div>}
                   {f.rationale && <div style={{ marginTop: 5, fontSize: 10, color: C.t4, fontStyle: "italic" }}>{f.rationale}</div>}
                   {f.ourPosition && f.ourPosition !== f.suggestedText && <div style={{ marginTop: 5, fontSize: 9.5, lineHeight: 1.4 }}><span style={{ fontFamily: M, fontSize: 8, color: C.bl }}>PLAYBOOK STANDARD</span><div style={{ color: C.t3 }}>{f.ourPosition.length > 160 ? f.ourPosition.slice(0, 160) + "…" : f.ourPosition}</div></div>}
+                  <div style={{ marginTop: 6, fontSize: 8.5, fontFamily: M, letterSpacing: 0.2, color: f.playbookRuleId ? C.gn : C.am }} title={f.playbookRuleId ? "This position comes from a rule in your playbook — auditable, not the model's own judgment." : "No playbook rule covers this clause — this is the model's own judgment. Add a playbook position to ground it."}>{f.playbookRuleId ? `⚖ Grounded in your playbook · ${f.clauseType.replace(/_/g, " ")}` : "◇ Model judgment — no playbook rule on file"}</div>
 
                   {editing?.id === f.id ? (
                     <div style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>

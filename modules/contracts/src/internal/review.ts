@@ -373,6 +373,7 @@ export interface ReviewFindingDTO {
   theirPosition: string | null;
   rationale: string | null;
   suggestedText: string | null;
+  playbookRuleId: string | null;
   severity: number;
   decision: DecisionT;
   orderIndex: number;
@@ -397,12 +398,12 @@ export interface ContractReviewDTO {
 function findingToDTO(f: {
   id: string; clauseAnchorId: string | null; clauseType: string; grade: ReviewGradeT; editKind: EditKindT;
   ourPosition: string | null; theirPosition: string | null; rationale: string | null; suggestedText: string | null;
-  severity: number; decision: DecisionT; orderIndex: number;
+  playbookRuleId: string | null; severity: number; decision: DecisionT; orderIndex: number;
 }): ReviewFindingDTO {
   return {
     id: f.id, clauseAnchorId: f.clauseAnchorId, clauseType: f.clauseType, grade: f.grade, editKind: f.editKind,
     ourPosition: f.ourPosition, theirPosition: f.theirPosition, rationale: f.rationale, suggestedText: f.suggestedText,
-    severity: f.severity, decision: f.decision, orderIndex: f.orderIndex,
+    playbookRuleId: f.playbookRuleId, severity: f.severity, decision: f.decision, orderIndex: f.orderIndex,
   };
 }
 
