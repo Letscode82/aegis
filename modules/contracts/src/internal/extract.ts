@@ -56,7 +56,7 @@ const TOPIC_RULES: TopicRule[] = [
   { type: "INDEMNITY", match: /indemnif|indemnit|hold harmless/i, baseRisk: "MEDIUM", deviation: /unlimited|first.?party|one.?sided|sole/i, playbook: "Mutual, third-party claims only. Reject unlimited or first-party indemnities." },
   { type: "IP", match: /intellectual property|\bip\b|ownership|derivative work|work product/i, baseRisk: "MEDIUM", deviation: /ambigu|unclear|undefined|dispute|joint(ly)? (own|develop)|assigned to (the )?(disclosing|receiving|other|counterpart) party|assign(s|ment)? (of )?(all )?(its |the )?(intellectual property|ip|rights|inventions|work product)|sole(ly)? (own|vest)|vest(s|ing)? (in|with) (the )?(disclosing|receiving|other) party/i, playbook: "Present-tense assignment of deliverables; license-back for background IP. Reject one-sided assignment of all IP to a single party in a mutual deal." },
   { type: "RESIDUALS", match: /residual|unaided memory|retained in .{0,24}memory|general (knowledge|learning) retained|ideas .{0,24}retained in/i, baseRisk: "MEDIUM", deviation: /residual|unaided memory|retained in .{0,24}memory|general (knowledge|learning) retained/i, playbook: "Reject residuals clauses — they let the counterparty reuse concepts retained in memory." },
-  { type: "PAYMENT", match: /payment|net ?\d+|invoic|fees? due/i, baseRisk: "LOW", deviation: /net ?30|net ?15|advance|upfront|prepay/i, playbook: "Net 45 (Net 30 only with a prompt-pay discount)." },
+  { type: "PAYMENT", match: /net ?\d+|invoic|payment terms|payment schedule|fees? (due|payable)|(due|payable) (within|in|on) \d|within \d+ days of (the )?(invoice|receipt)|prepay|advance payment|installments?|milestone payment|payment (shall|is|are|will) /i, baseRisk: "LOW", deviation: /net ?30|net ?15|advance|upfront|prepay/i, playbook: "Net 45 (Net 30 only with a prompt-pay discount)." },
   { type: "AUTO_RENEWAL", match: /auto.?renew|automatic renewal|evergreen|renewal term/i, baseRisk: "MEDIUM", deviation: /perpetual|no notice|automatic(ally)? renew|uplift/i, playbook: "Only if non-renewal notice ≤ 60 days AND uplift capped." },
   { type: "TERMINATION", match: /terminat|termination for convenience|exit right/i, baseRisk: "LOW", deviation: /no termination|term.?lock|cannot terminate|only for cause/i, playbook: "30 days' notice for convenience; pure term-lock is a flag." },
   { type: "GOVERNING_LAW", match: /governing law|choice of law|jurisdiction|venue|laws of/i, baseRisk: "LOW", deviation: /foreign|counterparty'?s jurisdiction|outside (the )?us|\b(german(y)?|france|french|england|english|wales|welsh|united kingdom|\buk\b|britain|british|india|indian|china|chinese|\bprc\b|singapore|switzerland|swiss|ireland|irish|netherlands|dutch|dubai|\buae\b|hong kong|japan|japanese|australia|australian|canad(a|ian)|brazil|brazilian|mexico|mexican|spain|spanish|italy|italian|sweden|swedish|poland|polish|korea|korean)\b/i, playbook: "Delaware preferred; NY / CA acceptable. A foreign or non-preferred governing law is a flag." },
@@ -66,18 +66,6 @@ const TOPIC_RULES: TopicRule[] = [
 ];
 
 const bump = (r: ContractRiskLevel): ContractRiskLevel => (r === "LOW" ? "MEDIUM" : "HIGH");
-
-/** Find the sentence containing the first match, so the clause text is real. */
-function sentenceFor(text: string, re: RegExp): string {
-  const sentences = text.split(/(?<=[.!?\n])\s+/);
-  for (const s of sentences) {
-    if (re.test(s)) {
-      const trimmed = s.trim();
-      return trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
-    }
-  }
-  return "";
-}
 
 /**
  * Extract clauses + obligations from contract text. `contractType` seeds
@@ -96,6 +84,18 @@ export interface ExtractOptions {
    * on-demand through the explicit review flow.
    */
   origin?: "OUR_PAPER" | "THIRD_PARTY";
+}
+
+/** Find the sentence containing the first match, so the clause text is real. */
+function sentenceFor(text: string, re: RegExp): string {
+  const sentences = text.split(/(?<=[.!?\n])\s+/);
+  for (const s of sentences) {
+    if (re.test(s)) {
+      const trimmed = s.trim();
+      return trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+    }
+  }
+  return "";
 }
 
 export function extractContractKnowledge(sourceText: string, contractType: string, opts?: ExtractOptions): ExtractedKnowledge {
