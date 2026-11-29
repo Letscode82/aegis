@@ -417,7 +417,7 @@ function findingToDTO(f: {
 export async function startContractReview(
   organizationId: string,
   contractId: string,
-  opts: { paperType?: ReviewPaperType; perspective?: ContractPerspective | null },
+  opts: { paperType?: ReviewPaperType; perspective?: ContractPerspective | null; instruction?: string | null },
   actor: Actor,
 ): Promise<ContractReviewDTO> {
   const contract = await prisma.contract.findFirst({
@@ -460,7 +460,7 @@ export async function startContractReview(
     // any failure (no model, timeout, unparseable, empty). Governance is
     // identical either way — every actionable finding is a PENDING AgentDecision.
     try {
-      built = await aiGradeReview(contract.draftText ?? "", liveClauses, rules, { contractType: contract.type, perspective });
+      built = await aiGradeReview(contract.draftText ?? "", liveClauses, rules, { contractType: contract.type, perspective, instruction: opts.instruction ?? null });
       engine = "ai";
     } catch (e) {
       console.error("[contract-review] AI grading unavailable, using deterministic playbook:", e);
@@ -473,7 +473,8 @@ export async function startContractReview(
   const coverage: ReviewCoverage | undefined = (paperType === "OUR_PAPER_THEIR_MARKS" || engine === "ai")
     ? undefined
     : { clausesParsed: liveClauses.length, docChars: (contract.draftText ?? "").length };
-  const summary = { ...summarizeFindings(built, coverage), baselineVersion, engine };
+  const instruction = (opts.instruction ?? "").trim() || null;
+  const summary = { ...summarizeFindings(built, coverage), baselineVersion, engine, instruction };
 
   const review = await prisma.contractReview.create({
     data: {

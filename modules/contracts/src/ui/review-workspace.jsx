@@ -96,6 +96,8 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
   const [review, setReview] = useState(null);
   const [reviews, setReviews] = useState([]);
   const [paperType, setPaperType] = useState("THEIR_PAPER");
+  const [perspective, setPerspective] = useState("OUR_SIDE");
+  const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [activeId, setActiveId] = useState(null);
@@ -114,7 +116,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
   useEffect(() => { loadList(); }, [loadList]);
 
   const run = async (fn) => { setBusy(true); setErr(null); try { await fn(); } catch (e) { setErr(String(e.message || e)); } finally { setBusy(false); } };
-  const start = () => run(async () => { const d = await api(`/api/contracts/${contractId}/reviews`, { method: "POST", body: JSON.stringify({ paperType }) }); setReview(d.review); await loadList(); });
+  const start = () => run(async () => { const d = await api(`/api/contracts/${contractId}/reviews`, { method: "POST", body: JSON.stringify({ paperType, perspective, instruction: instruction.trim() || null }) }); setReview(d.review); await loadList(); });
   const decide = (fid, verdict, editedText) => run(async () => {
     await api(`/api/contracts/${contractId}/reviews/${review.id}/findings/${fid}`, { method: "POST", body: JSON.stringify({ verdict, editedText }) });
     setEditing(null); await loadOne(review.id);
@@ -188,7 +190,23 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
     return () => window.removeEventListener("keydown", onKey);
   }, [actionable, activeId, editable, editing, filter, focusFinding]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const railFindings = actionable.filter((f) => filter === "ALL" || (filter === "UNRESOLVED" ? f.decision === "PENDING" : filter === "HIGH" ? f.grade === "ESCALATE" || f.grade === "MISSING" : f.editKind !== "NONE"));
+  // When the review carries a focus instruction, surface the findings it names
+  // first (works even in the deterministic engine, where the instruction can't
+  // reshape grading). Keyword overlap between the instruction and the finding.
+  const focusTokens = useMemo(() => {
+    const txt = (s?.instruction || "").toLowerCase();
+    if (!txt) return [];
+    return [...new Set(txt.split(/[^a-z]+/).filter((w) => w.length >= 4))];
+  }, [s?.instruction]);
+  const focusMatch = useCallback((f) => {
+    if (focusTokens.length === 0) return false;
+    const hay = `${f.clauseType} ${f.rationale || ""} ${f.theirPosition || ""}`.toLowerCase();
+    return focusTokens.some((t) => hay.includes(t));
+  }, [focusTokens]);
+  const railFindings = actionable
+    .filter((f) => filter === "ALL" || (filter === "UNRESOLVED" ? f.decision === "PENDING" : filter === "HIGH" ? f.grade === "ESCALATE" || f.grade === "MISSING" : f.editKind !== "NONE"))
+    .slice()
+    .sort((a, b) => (focusMatch(b) ? 1 : 0) - (focusMatch(a) ? 1 : 0));
   const applied = review?.status === "APPLIED" || review?.status === "EXPORTED";
 
   return (
@@ -210,15 +228,6 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
         )}
         <div style={{ flex: 1 }} />
         {s && <div style={{ fontSize: 10, fontFamily: M, color: C.t3 }}>{resolved}/{actionable.length} resolved · {accepted} accepted</div>}
-        {canManage && !applied && (
-          <>
-            <select value={paperType} onChange={(e) => setPaperType(e.target.value)} style={{ ...btn("transparent", C.t2), textTransform: "none", letterSpacing: 0, cursor: "pointer" }}>
-              <option value="THEIR_PAPER">Their paper</option>
-              <option value="OUR_PAPER_THEIR_MARKS">Our paper, their marks</option>
-            </select>
-            <button style={btn(C.bl, "#fff")} disabled={busy} onClick={start}>{review ? "↻ Re-review" : "⟐ Review vs playbook"}</button>
-          </>
-        )}
         {editable && <button style={btn("transparent", C.am)} disabled={busy} onClick={acceptAllSafe} title="Accept every fallback-level clause">Accept all safe</button>}
         {editable && <button style={btn(C.gn, "#fff")} disabled={busy || accepted === 0} onClick={apply} title="Apply accepted redlines into a new chain-sealed version">✓ Apply {accepted || ""}</button>}
         <button style={btn("transparent", C.t3)} onClick={onClose}>✕ Close</button>
@@ -226,6 +235,34 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
 
       {err && <div style={{ color: C.rd, fontFamily: M, fontSize: 11, padding: "6px 18px", background: `${C.rd}0e` }}>⚠ {err}</div>}
       {applied && <div style={{ color: C.gn, fontFamily: M, fontSize: 11, padding: "8px 18px", background: `${C.gn}0e`, borderBottom: `1px solid ${C.br}` }}>✓ {accepted} redline{accepted === 1 ? "" : "s"} applied into a new chain-sealed version. Close to see it in the contract.</div>}
+
+      {/* Directed-review command bar — tell AEGIS what matters, in plain English */}
+      {canManage && !applied && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 18px", borderBottom: `1px solid ${C.br}`, background: C.cd, flexWrap: "wrap" }}>
+          <select value={perspective} onChange={(e) => setPerspective(e.target.value)} title="Whose side are we on?" style={{ ...btn("transparent", C.t2), textTransform: "none", letterSpacing: 0, cursor: "pointer" }}>
+            <option value="OUR_SIDE">We're one side</option>
+            <option value="MUTUAL">Mutual / even-handed</option>
+            <option value="THEIR_SIDE">Counterparty's side</option>
+          </select>
+          <select value={paperType} onChange={(e) => setPaperType(e.target.value)} style={{ ...btn("transparent", C.t2), textTransform: "none", letterSpacing: 0, cursor: "pointer" }}>
+            <option value="THEIR_PAPER">Their paper</option>
+            <option value="OUR_PAPER_THEIR_MARKS">Our paper, their marks</option>
+          </select>
+          <input
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !busy) start(); }}
+            placeholder="Tell AEGIS what to focus on — e.g. “We're the buyer; tighten liability, indemnity and IP, and push payment to Net 45.”"
+            style={{ flex: 1, minWidth: 220, background: C.bg, border: `1px solid ${C.br}`, borderRadius: 6, color: C.t1, fontFamily: F, fontSize: 12, padding: "8px 11px" }}
+          />
+          <button style={btn(C.bl, "#fff")} disabled={busy} onClick={start}>{review ? "↻ Re-review" : "⟐ Review"}</button>
+        </div>
+      )}
+      {s?.instruction && (
+        <div style={{ padding: "6px 18px", borderBottom: `1px solid ${C.br}`, fontSize: 11, color: C.t2, background: `${C.bl}08` }}>
+          <span style={{ fontFamily: M, fontSize: 8.5, color: C.bl, letterSpacing: 0.5, marginRight: 6 }}>FOCUS</span>{s.instruction}
+        </div>
+      )}
 
       {/* Two-pane body */}
       <div style={{ flex: 1, display: "grid", gridTemplateColumns: "minmax(0,1fr) 400px", minHeight: 0 }}>
@@ -270,7 +307,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
           <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 9 }}>
             {!review && !busy && (
               <div style={{ fontSize: 12, color: C.t2, lineHeight: 1.5, padding: 6 }}>
-                {canManage ? "Run the playbook review to grade every clause and draft our-position redlines directly on the document." : "No playbook review has been run yet."}
+                {canManage ? "Tell AEGIS what matters in the bar above (perspective + what to focus on), then Review — it grades every clause against the playbook, weights your instruction, and drafts our-position redlines directly on the document." : "No playbook review has been run yet."}
               </div>
             )}
             {review && railFindings.length === 0 && s && (
@@ -291,6 +328,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
                     <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
                       <span style={{ fontSize: 8.5, fontFamily: M, color: "#fff", background: g.c, borderRadius: 4, padding: "2px 6px", letterSpacing: 0.5 }}>{g.label}</span>
                       <span style={{ fontSize: 12, fontWeight: 600 }}>{f.clauseType.replace(/_/g, " ")}</span>
+                      {focusMatch(f) && <span title="Matches your review focus" style={{ fontSize: 8, fontFamily: M, color: C.bl, background: `${C.bl}1a`, borderRadius: 3, padding: "1px 4px", fontWeight: 700 }}>★ FOCUS</span>}
                       {kind && <span title={kind === "rewrite" ? "A near-total rewrite of this clause" : "A surgical, targeted edit"} style={{ fontSize: 8, fontFamily: M, color: kind === "rewrite" ? C.am : C.bl, border: `1px solid ${kind === "rewrite" ? C.am : C.bl}66`, borderRadius: 3, padding: "1px 4px" }}>{kind === "rewrite" ? "REWRITE" : "TARGETED"}</span>}
                       {!anchoredIds.has(f.id) && f.editKind !== "NONE" && <span title="Not located in the document text — review from here" style={{ fontSize: 8, fontFamily: M, color: C.t4, border: `1px solid ${C.br}`, borderRadius: 3, padding: "1px 4px" }}>{f.editKind === "INSERTION" ? "INSERT" : "UNANCHORED"}</span>}
                     </div>

@@ -62,7 +62,7 @@ function weightedSeverity(grade: ReviewGradeT, ruleWeight: number | undefined): 
 export function buildAiReviewPrompt(
   docText: string,
   rules: PlaybookRuleDTO[],
-  opts: { contractType: string; perspective: string | null },
+  opts: { contractType: string; perspective: string | null; instruction?: string | null },
 ): string {
   const positions = rules.slice(0, 30).map((r) => {
     const bits = [
@@ -78,10 +78,12 @@ export function buildAiReviewPrompt(
     : opts.perspective === "THEIR_SIDE"
     ? "We are reviewing the counterparty's paper; protect our side."
     : "We are reviewing the counterparty's paper on our standard positions; protect our side.";
+  const focus = (opts.instruction || "").trim();
   return [
     "You are senior in-house counsel reviewing a third-party contract against our playbook.",
     posture,
     `Contract type: ${opts.contractType}.`,
+    focus ? `\nThe reviewing lawyer has given this specific instruction — weight it heavily, prioritise the clauses and concerns it names, and reflect it in which clauses you escalate and how you draft the redline:\n"""${focus.slice(0, 600)}"""` : "",
     "",
     "OUR PLAYBOOK POSITIONS (grade each material clause against these):",
     positions || "(no explicit positions on file — grade against ordinary market-standard expectations for our side)",
@@ -239,7 +241,7 @@ export async function aiGradeReview(
   docText: string,
   liveClauses: ReviewClauseInput[],
   rules: PlaybookRuleDTO[],
-  opts: { contractType: string; perspective: string | null },
+  opts: { contractType: string; perspective: string | null; instruction?: string | null },
 ): Promise<BuiltFinding[]> {
   if (!docText || docText.trim().length < 80) throw new Error("Document too short for AI review");
   ensureServerClaudeTransport();
