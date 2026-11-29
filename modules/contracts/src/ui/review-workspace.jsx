@@ -20,6 +20,8 @@ const GRADE = {
   MISSING: { c: C.rd, label: "Missing" },
 };
 const btn = (fill, fg) => ({ padding: "6px 11px", background: fill, color: fg, border: `1px solid ${fill === "transparent" ? C.br : fill}`, borderRadius: 5, fontFamily: M, fontSize: 9.5, letterSpacing: 0.5, textTransform: "uppercase", fontWeight: 700, cursor: "pointer" });
+// Small in-document accept/reject control (appears on the active change, Word-style).
+const inDocBtn = (col) => ({ width: 18, height: 18, lineHeight: "16px", textAlign: "center", padding: 0, background: "#fff", color: col, border: `1px solid ${col}`, borderRadius: 4, fontFamily: M, fontSize: 11, fontWeight: 700, cursor: "pointer" });
 
 async function api(url, opts) {
   const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -165,6 +167,9 @@ export function ReviewWorkspace({ contractId, contractTitle = "Contract", draftT
     return kept;
   }, [actionable, draftText]);
   const anchoredIds = useMemo(() => new Set(anchored.map((a) => a.f.id)), [anchored]);
+  // Document-order change number for each anchored finding (ties an in-document
+  // marker to its rail card, like a Word reviewing pane).
+  const anchorNo = useMemo(() => { const m = {}; anchored.forEach((a, i) => { m[a.f.id] = i + 1; }); return m; }, [anchored]);
 
   // Build the document as plain segments + anchored redline spans.
   const docSegments = useMemo(() => {
@@ -319,25 +324,37 @@ export function ReviewWorkspace({ contractId, contractTitle = "Contract", draftT
       {/* Two-pane body */}
       <div style={{ flex: 1, display: "grid", gridTemplateColumns: "minmax(0,1fr) 400px", minHeight: 0 }}>
         {/* Document */}
-        <div ref={docRef} style={{ overflowY: "auto", padding: "26px 34px", borderRight: `1px solid ${C.br}`, background: C.bg }}>
+        <div ref={docRef} style={{ overflowY: "auto", padding: "28px 24px", borderRight: `1px solid ${C.br}`, background: "#e9ebf0" }}>
           {!draftText ? (
             <div style={{ color: C.t3, fontSize: 12 }}>No document body on file for this contract.</div>
           ) : (
-            <div style={{ maxWidth: 820, margin: "0 auto", fontSize: 13.5, lineHeight: 1.75, whiteSpace: "pre-wrap", fontFamily: "'Iowan Old Style','Palatino Linotype',Palatino,Georgia,serif", color: C.t1 }}>
+            <div style={{ maxWidth: 816, margin: "0 auto", background: "#ffffff", color: "#1b1b1b", boxShadow: "0 1px 5px rgba(0,0,0,.14)", borderRadius: 2, padding: "68px 76px", fontSize: 14, lineHeight: 1.85, whiteSpace: "pre-wrap", fontFamily: "'Times New Roman','Liberation Serif',Georgia,serif" }}>
               {docSegments.map((seg) => seg.type === "text" ? (
                 <span key={seg.key}>{seg.text}</span>
-              ) : (
-                <span
-                  key={seg.key}
-                  ref={(el) => { spanRefs.current[seg.a.f.id] = el; }}
-                  onClick={() => focusFinding(seg.a.f.id)}
-                  title={`${seg.a.f.clauseType.replace(/_/g, " ")} — ${(GRADE[seg.a.f.grade] || {}).label}${seg.a.f.rationale ? `\n${seg.a.f.rationale}` : ""}`}
-                  style={{ cursor: "pointer", borderRadius: 3, padding: "1px 2px", background: activeId === seg.a.f.id ? `${C.bl}22` : "transparent", boxShadow: activeId === seg.a.f.id ? `0 0 0 2px ${C.bl}66` : `inset 0 -2px 0 ${(GRADE[seg.a.f.grade] || GRADE.ESCALATE).c}55`, transition: "background .15s" }}
-                >
-                  <sup style={{ fontFamily: M, fontSize: 7.5, fontWeight: 700, letterSpacing: 0.3, color: (GRADE[seg.a.f.grade] || GRADE.ESCALATE).c, verticalAlign: "super", marginRight: 2, userSelect: "none" }}>{seg.a.f.clauseType.replace(/_/g, " ")}</sup>
-                  <InlineRedline base={seg.base} revised={seg.a.f.decision === "EDITED" && seg.a.f.editedText ? seg.a.f.editedText : seg.a.f.suggestedText} state={seg.a.f.decision} />
-                </span>
-              ))}
+              ) : (() => {
+                const f = seg.a.f;
+                const active = activeId === f.id;
+                const gc = (GRADE[f.grade] || GRADE.ESCALATE).c;
+                const pending = f.decision === "PENDING";
+                return (
+                  <span
+                    key={seg.key}
+                    ref={(el) => { spanRefs.current[f.id] = el; }}
+                    onClick={() => focusFinding(f.id)}
+                    title={`#${anchorNo[f.id]} · ${f.clauseType.replace(/_/g, " ")} — ${(GRADE[f.grade] || {}).label}${f.rationale ? `\n${f.rationale}` : ""}`}
+                    style={{ cursor: "pointer", borderRadius: 3, padding: "1px 2px", background: active ? `${C.bl}22` : "transparent", boxShadow: active ? `0 0 0 2px ${C.bl}66` : `inset 0 -2px 0 ${gc}55`, transition: "background .15s" }}
+                  >
+                    <sup style={{ fontFamily: M, fontSize: 8, fontWeight: 700, color: "#fff", background: gc, borderRadius: 7, padding: "0 4px", marginRight: 2, verticalAlign: "super", userSelect: "none" }}>{anchorNo[f.id]}</sup>
+                    <InlineRedline base={seg.base} revised={f.decision === "EDITED" && f.editedText ? f.editedText : f.suggestedText} state={f.decision} />
+                    {active && editable && pending && (
+                      <span contentEditable={false} style={{ userSelect: "none", whiteSpace: "nowrap", marginLeft: 4, display: "inline-flex", gap: 3, verticalAlign: "middle" }}>
+                        <button onClick={(e) => { e.stopPropagation(); decide(f.id, "accept"); }} title="Accept this change" style={inDocBtn(C.gn)}>✓</button>
+                        <button onClick={(e) => { e.stopPropagation(); decide(f.id, "reject"); }} title="Reject this change" style={inDocBtn(C.rd)}>✗</button>
+                      </span>
+                    )}
+                  </span>
+                );
+              })())}
             </div>
           )}
         </div>
@@ -378,6 +395,7 @@ export function ReviewWorkspace({ contractId, contractTitle = "Contract", draftT
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+                      {anchorNo[f.id] && <span title="Change number in the document" style={{ fontSize: 8.5, fontFamily: M, color: "#fff", background: g.c, borderRadius: 8, minWidth: 15, textAlign: "center", padding: "1px 4px", fontWeight: 700 }}>{anchorNo[f.id]}</span>}
                       <span style={{ fontSize: 8.5, fontFamily: M, color: "#fff", background: g.c, borderRadius: 4, padding: "2px 6px", letterSpacing: 0.5 }}>{g.label}</span>
                       <span style={{ fontSize: 12, fontWeight: 600 }}>{f.clauseType.replace(/_/g, " ")}</span>
                       {focusMatch(f) && <span title="Matches your review focus" style={{ fontSize: 8, fontFamily: M, color: C.bl, background: `${C.bl}1a`, borderRadius: 3, padding: "1px 4px", fontWeight: 700 }}>★ FOCUS</span>}
