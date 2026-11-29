@@ -229,6 +229,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
         {s && <div title={s.engine === "ai" ? "Graded by AI reading the whole document, then gated by your playbook." : "Graded deterministically against your playbook rules — no model in the loop."} style={{ fontSize: 8.5, fontFamily: M, color: C.t3, border: `1px solid ${C.br}`, borderRadius: 4, padding: "2px 7px", letterSpacing: 0.3 }}>⚑ {s.engine === "ai" ? "AI-graded" : "Playbook-graded"}{s.confidence === "low" ? " · low confidence" : ""}</div>}
         <div style={{ flex: 1 }} />
         {s && <div style={{ fontSize: 10, fontFamily: M, color: C.t3 }}>{resolved}/{actionable.length} resolved · {accepted} accepted</div>}
+        {review && actionable.length > 0 && <a href={`/api/contracts/${contractId}/reviews/${review.id}/redline-docx?mode=all`} title="Download the proposed redline as a tracked-changes Word document — open in Word and accept/reject each change" style={{ ...btn("transparent", C.bl), textDecoration: "none", display: "inline-block" }}>⬇ Redline (Word)</a>}
         {editable && <button style={btn("transparent", C.am)} disabled={busy} onClick={acceptAllSafe} title="Accept every fallback-level clause">Accept all safe</button>}
         {editable && <button style={btn(C.gn, "#fff")} disabled={busy || accepted === 0} onClick={apply} title="Apply accepted redlines into a new chain-sealed version">✓ Apply {accepted || ""}</button>}
         <button style={btn("transparent", C.t3)} onClick={onClose}>✕ Close</button>
