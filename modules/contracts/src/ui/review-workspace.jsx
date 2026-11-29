@@ -92,7 +92,7 @@ function changeKind(ops) {
   return total > 0 && eq / total < 0.4 ? "rewrite" : "targeted";
 }
 
-export function ReviewWorkspace({ contractId, draftText = "", canManage = true, onClose, onApplied }) {
+export function ReviewWorkspace({ contractId, contractTitle = "Contract", draftText = "", canManage = true, onClose, onApplied }) {
   const [review, setReview] = useState(null);
   const [reviews, setReviews] = useState([]);
   const [paperType, setPaperType] = useState("THEIR_PAPER");
@@ -104,6 +104,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
   const [editing, setEditing] = useState(null); // {id, text}
   const [commenting, setCommenting] = useState(null); // {id, text, visibility}
   const [commented, setCommented] = useState({}); // findingId -> true
+  const [showMemo, setShowMemo] = useState(false);
   const [filter, setFilter] = useState("UNRESOLVED"); // ALL | UNRESOLVED | DEVIATIONS | HIGH
   const docRef = useRef(null);
   const spanRefs = useRef({});
@@ -221,6 +222,42 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
     .sort((a, b) => (focusMatch(b) ? 1 : 0) - (focusMatch(a) ? 1 : 0));
   const applied = review?.status === "APPLIED" || review?.status === "EXPORTED";
 
+  // Partner-facing issues memo — the deliverable a GC forwards. Built from the
+  // loaded review; copy to clipboard or download as text (pastes into Word/email).
+  const buildMemoText = () => {
+    if (!review) return "";
+    const sm = review.summary || {};
+    const order = { ESCALATE: 0, MISSING: 1, FALLBACK: 2, STANDARD: 3 };
+    const items = actionable.slice().sort((a, b) => (order[a.grade] ?? 9) - (order[b.grade] ?? 9));
+    const L = [];
+    L.push("CONTRACT REVIEW — ISSUES SUMMARY", contractTitle, "");
+    L.push(`Date: ${new Date().toISOString().slice(0, 10)}`);
+    L.push(`Posture: ${review.paperType === "OUR_PAPER_THEIR_MARKS" ? "Our paper, counterparty's marks" : "Counterparty's paper"} · ${review.perspective || "OUR_SIDE"}`);
+    if (sm.instruction) L.push(`Focus: ${sm.instruction}`);
+    L.push(`Graded by: ${sm.engine === "ai" ? "AI (whole document), gated by playbook" : "Playbook rules (deterministic)"}`);
+    L.push(`Overall: ${sm.verdict || "—"}${sm.weightedScore != null && sm.scored !== false ? ` · score ${sm.weightedScore}/100` : ""} · risk ${sm.riskBand || "—"}`);
+    L.push(`Issues: ${sm.escalate || 0} escalate · ${sm.fallback || 0} fallback · ${sm.missing || 0} missing`, "", "ISSUES", "");
+    items.forEach((f, idx) => {
+      L.push(`${idx + 1}. [${((GRADE[f.grade] || {}).label || f.grade).toUpperCase()}] ${f.clauseType.replace(/_/g, " ")}`);
+      if (f.theirPosition) L.push(`   Their position: ${f.theirPosition.replace(/\s+/g, " ").slice(0, 320)}`);
+      if (f.rationale) L.push(`   Concern: ${f.rationale}`);
+      const rec = f.suggestedText || f.ourPosition;
+      if (rec) L.push(`   Recommendation: ${rec.replace(/\s+/g, " ").slice(0, 420)}`);
+      L.push(`   Grounding: ${f.playbookRuleId ? "Playbook rule" : "Model judgment (no playbook rule on file)"}`, "");
+    });
+    if (items.length === 0) L.push("No actionable issues — every clause is on our positions.", "");
+    L.push("Prepared in ONE Legal. Every decision on these items is recorded in the chain-sealed audit ledger.");
+    return L.join("\n");
+  };
+  const copyMemo = async () => { try { await navigator.clipboard.writeText(buildMemoText()); } catch { /* clipboard blocked */ } };
+  const downloadMemo = () => {
+    const blob = new Blob([buildMemoText()], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `Issues-memo-${contractTitle.replace(/[^\w]+/g, "-").slice(0, 40)}.txt`;
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  };
+
   return (
     <div style={{ position: "fixed", inset: 0, background: C.bg, zIndex: 1200, display: "flex", flexDirection: "column", fontFamily: F, color: C.t1 }}>
       {/* Header */}
@@ -241,6 +278,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
         {s && <div title={s.engine === "ai" ? "Graded by AI reading the whole document, then gated by your playbook." : "Graded deterministically against your playbook rules — no model in the loop."} style={{ fontSize: 8.5, fontFamily: M, color: C.t3, border: `1px solid ${C.br}`, borderRadius: 4, padding: "2px 7px", letterSpacing: 0.3 }}>⚑ {s.engine === "ai" ? "AI-graded" : "Playbook-graded"}{s.confidence === "low" ? " · low confidence" : ""}</div>}
         <div style={{ flex: 1 }} />
         {s && <div style={{ fontSize: 10, fontFamily: M, color: C.t3 }}>{resolved}/{actionable.length} resolved · {accepted} accepted</div>}
+        {review && actionable.length > 0 && <button style={btn("transparent", C.t2)} onClick={() => setShowMemo(true)} title="Open a partner-facing issues summary you can copy or download">📄 Issues memo</button>}
         {review && actionable.length > 0 && <a href={`/api/contracts/${contractId}/reviews/${review.id}/redline-docx?mode=all`} title="Download the proposed redline as a tracked-changes Word document — open in Word and accept/reject each change" style={{ ...btn("transparent", C.bl), textDecoration: "none", display: "inline-block" }}>⬇ Redline (Word)</a>}
         {editable && <button style={btn("transparent", C.am)} disabled={busy} onClick={acceptAllSafe} title="Accept every fallback-level clause">Accept all safe</button>}
         {editable && <button style={btn(C.gn, "#fff")} disabled={busy || accepted === 0} onClick={apply} title="Apply accepted redlines into a new chain-sealed version">✓ Apply {accepted || ""}</button>}
@@ -403,6 +441,22 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
           <div style={{ padding: "8px 14px", borderTop: `1px solid ${C.br}`, fontSize: 9, fontFamily: M, color: C.t4 }}>Every accept, edit & apply is chain-sealed to the audit ledger.</div>
         </div>
       </div>
+
+      {showMemo && (
+        <div onClick={() => setShowMemo(false)} style={{ position: "fixed", inset: 0, background: "rgba(4,7,15,.72)", zIndex: 1300, display: "flex", justifyContent: "center", alignItems: "flex-start", padding: "6vh 16px", overflowY: "auto" }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: C.bg, border: `1px solid ${C.br}`, borderRadius: 8, width: "min(760px, 100%)" }}>
+            <div style={{ padding: "12px 16px", borderBottom: `1px solid ${C.br}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ fontSize: 14, fontFamily: SR }}>Issues summary memo</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button style={btn("transparent", C.bl)} onClick={copyMemo}>⧉ Copy</button>
+                <button style={btn(C.bl, "#fff")} onClick={downloadMemo}>⬇ Download</button>
+                <button style={btn("transparent", C.t3)} onClick={() => setShowMemo(false)}>✕ Close</button>
+              </div>
+            </div>
+            <pre style={{ margin: 0, padding: "16px 18px", maxHeight: "70vh", overflowY: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word", fontFamily: M, fontSize: 11.5, lineHeight: 1.6, color: C.t1 }}>{buildMemoText()}</pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -262,6 +262,7 @@ export function ContractDetailModal({ contractId, canManage, onClose, onChanged 
             {showWorkspace && (
               <ReviewWorkspace
                 contractId={contractId}
+                contractTitle={c.title}
                 draftText={c.draftText}
                 canManage={canManage}
                 onClose={() => setShowWorkspace(false)}
