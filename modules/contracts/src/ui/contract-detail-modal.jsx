@@ -8,6 +8,7 @@ import { ESignaturePanel } from "./esignature-panel.jsx";
 import { ContractGuidePanel } from "./contract-guide-panel.jsx";
 import { NegotiationIntelligencePanel } from "./negotiation-intelligence-panel.jsx";
 import { GradedReviewPanel } from "./graded-review.jsx";
+import { ReviewWorkspace } from "./review-workspace.jsx";
 import { NegotiatePanel } from "./negotiate-panel.jsx";
 import { groupSegments } from "../internal/redline-review";
 
@@ -62,6 +63,7 @@ export function ContractDetailModal({ contractId, canManage, onClose, onChanged 
   const [editClauseId, setEditClauseId] = useState(null); // clause being hand-edited (Phase 6c)
   const [addingClause, setAddingClause] = useState(false); // add-clause form (Phase 6c)
   const [showApprovalWizard, setShowApprovalWizard] = useState(false); // guided approval (CTR-8)
+  const [showWorkspace, setShowWorkspace] = useState(false); // document-centric redline workspace
 
   const load = useCallback(() => {
     setError(null);
@@ -248,8 +250,24 @@ export function ContractDetailModal({ contractId, canManage, onClose, onChanged 
                 graded against the playbook, accept / reject / apply is the human
                 gate. Visible to everyone; mutating actions gated by canManage. */}
             <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.br}` }}>
+              <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
+                <button
+                  onClick={() => setShowWorkspace(true)}
+                  title="Open the full-document redline workspace — inline tracked changes with the suggestions pane"
+                  style={{ padding: "7px 13px", background: C.bl, color: "#fff", border: `1px solid ${C.bl}`, borderRadius: 5, fontFamily: M, fontSize: 10, letterSpacing: 1, fontWeight: 700, textTransform: "uppercase", cursor: "pointer" }}
+                >⇆ Redline workspace</button>
+              </div>
               <GradedReviewPanel contractId={contractId} isThirdParty={c.origin === "THIRD_PARTY"} canManage={canManage} />
             </div>
+            {showWorkspace && (
+              <ReviewWorkspace
+                contractId={contractId}
+                draftText={c.draftText}
+                canManage={canManage}
+                onClose={() => setShowWorkspace(false)}
+                onApplied={load}
+              />
+            )}
 
             {/* Execution & signatures (Phase 5d) */}
             <SignaturesPanel contractId={contractId} canManage={canManage} counterpartyName={c.counterpartyName} onChanged={load} />
