@@ -280,6 +280,8 @@ export interface SaveTicketsV8Result {
     contractTitle: string;
     clauses: number;
     obligations: number;
+    /** Set when a third-party graded review ran at spawn — the AI redline work product. */
+    reviewId?: string | null;
   }>;
 }
 
@@ -811,6 +813,7 @@ async function saveTicketsV8(
                 contractTitle: spawnContract.title,
                 clauses: spawnContract.clauses,
                 obligations: spawnContract.obligations,
+                reviewId: spawnContract.reviewId ?? null,
               });
             }
           } catch (err) {
