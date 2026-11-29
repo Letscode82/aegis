@@ -25,6 +25,28 @@ describe("extractContractKnowledge — origin-aware deviation flagging", () => {
   });
 });
 
+describe("extractContractKnowledge — sentence ownership (no cross-clause mislabel)", () => {
+  // The IP clause ends in "upon payment"; there is no real payment-terms clause.
+  const ipWithPayment = "INTELLECTUAL PROPERTY. All deliverables created under this Agreement shall vest in the Client upon payment. CONFIDENTIALITY. Each party shall keep the other's information confidential.";
+
+  it("does NOT extract a PAYMENT clause from the IP sentence's 'upon payment'", () => {
+    const { clauses } = extractContractKnowledge(ipWithPayment, "MSA");
+    expect(clauses.find((c) => c.type === "IP")).toBeTruthy();
+    // "upon payment" is incidental language in the IP clause, not a payment-terms
+    // clause — PAYMENT must not fire on it.
+    expect(clauses.find((c) => c.type === "PAYMENT")).toBeUndefined();
+  });
+
+  it("still extracts a real PAYMENT clause on its own sentence", () => {
+    const withRealPayment = "PAYMENT. Fees are due Net 30 from invoice. INTELLECTUAL PROPERTY. Deliverables vest in the Client upon payment.";
+    const { clauses } = extractContractKnowledge(withRealPayment, "MSA");
+    const payment = clauses.find((c) => c.type === "PAYMENT");
+    expect(payment).toBeTruthy();
+    expect(payment?.text.toLowerCase()).toContain("net 30");
+    expect(clauses.find((c) => c.type === "IP")).toBeTruthy();
+  });
+});
+
 describe("extractContractKnowledge", () => {
   it("always tracks an attorney-sign-off obligation", () => {
     const { obligations } = extractContractKnowledge("Please review this vendor agreement.", "Master Services Agreement");
