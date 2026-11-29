@@ -51,6 +51,22 @@ function InlineRedline({ base, revised, state }) {
   const ops = useMemo(() => buildRedline(base || "", revised || ""), [base, revised]);
   const rejected = state === "REJECTED";
   const accepted = state === "ACCEPTED" || state === "EDITED";
+  const delStyle = { textDecoration: "line-through", color: rejected ? C.t3 : C.rd, textDecorationColor: C.rd, opacity: rejected ? 0.6 : 1 };
+  const insStyle = { textDecoration: accepted ? "none" : "underline", textDecorationColor: C.gn, color: C.gn, background: accepted ? "transparent" : `${C.gn}14`, fontWeight: 600 };
+
+  // Noisy-redline guard (the #1 lawyer complaint): when the suggestion is a
+  // near-total rewrite, a word-level diff interleaves into unreadable soup.
+  // Detect low word-overlap and render a clean block replace (whole old struck,
+  // whole new inserted) instead. Targeted edits keep the precise word diff.
+  if (changeKind(ops) === "rewrite" && base && revised) {
+    return (
+      <>
+        {!accepted && <del style={delStyle}>{base}</del>}
+        {!accepted && !rejected && " "}
+        {!rejected && <ins style={insStyle}>{revised}</ins>}
+      </>
+    );
+  }
   return (
     <>
       {ops.map((op, i) => {
@@ -58,17 +74,22 @@ function InlineRedline({ base, revised, state }) {
         // rejected → keep original only; accepted → keep revised only; pending → show both
         return (
           <span key={i}>
-            {op.del && !accepted && (
-              <del style={{ textDecoration: "line-through", color: rejected ? C.t3 : C.rd, textDecorationColor: C.rd, opacity: rejected ? 0.6 : 1 }}>{op.del}</del>
-            )}
-            {op.ins && !rejected && (
-              <ins style={{ textDecoration: accepted ? "none" : "underline", textDecorationColor: C.gn, color: C.gn, background: accepted ? "transparent" : `${C.gn}14`, fontWeight: 600 }}>{op.ins}</ins>
-            )}
+            {op.del && !accepted && <del style={delStyle}>{op.del}</del>}
+            {op.ins && !rejected && <ins style={insStyle}>{op.ins}</ins>}
           </span>
         );
       })}
     </>
   );
+}
+
+// Classify a change as a surgical "targeted" edit or a near-total "rewrite",
+// from the share of text left unchanged by the word diff.
+function changeKind(ops) {
+  let eq = 0, ch = 0;
+  for (const o of ops) { if (o.kind === "equal") eq += o.text.length; else ch += Math.max(o.del.length, o.ins.length); }
+  const total = eq + ch;
+  return total > 0 && eq / total < 0.4 ? "rewrite" : "targeted";
 }
 
 export function ReviewWorkspace({ contractId, draftText = "", canManage = true, onClose, onApplied }) {
@@ -221,9 +242,10 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
                   key={seg.key}
                   ref={(el) => { spanRefs.current[seg.a.f.id] = el; }}
                   onClick={() => focusFinding(seg.a.f.id)}
-                  title={`${seg.a.f.clauseType.replace(/_/g, " ")} — ${(GRADE[seg.a.f.grade] || {}).label}`}
+                  title={`${seg.a.f.clauseType.replace(/_/g, " ")} — ${(GRADE[seg.a.f.grade] || {}).label}${seg.a.f.rationale ? `\n${seg.a.f.rationale}` : ""}`}
                   style={{ cursor: "pointer", borderRadius: 3, padding: "1px 2px", background: activeId === seg.a.f.id ? `${C.bl}22` : "transparent", boxShadow: activeId === seg.a.f.id ? `0 0 0 2px ${C.bl}66` : `inset 0 -2px 0 ${(GRADE[seg.a.f.grade] || GRADE.ESCALATE).c}55`, transition: "background .15s" }}
                 >
+                  <sup style={{ fontFamily: M, fontSize: 7.5, fontWeight: 700, letterSpacing: 0.3, color: (GRADE[seg.a.f.grade] || GRADE.ESCALATE).c, verticalAlign: "super", marginRight: 2, userSelect: "none" }}>{seg.a.f.clauseType.replace(/_/g, " ")}</sup>
                   <InlineRedline base={seg.base} revised={seg.a.f.decision === "EDITED" && seg.a.f.editedText ? seg.a.f.editedText : seg.a.f.suggestedText} state={seg.a.f.decision} />
                 </span>
               ))}
@@ -258,6 +280,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
               const g = GRADE[f.grade] || GRADE.ESCALATE;
               const active = activeId === f.id;
               const decided = f.decision !== "PENDING";
+              const kind = f.theirPosition && f.suggestedText ? changeKind(buildRedline(f.theirPosition, f.suggestedText)) : null;
               return (
                 <div
                   key={f.id}
@@ -268,6 +291,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
                     <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
                       <span style={{ fontSize: 8.5, fontFamily: M, color: "#fff", background: g.c, borderRadius: 4, padding: "2px 6px", letterSpacing: 0.5 }}>{g.label}</span>
                       <span style={{ fontSize: 12, fontWeight: 600 }}>{f.clauseType.replace(/_/g, " ")}</span>
+                      {kind && <span title={kind === "rewrite" ? "A near-total rewrite of this clause" : "A surgical, targeted edit"} style={{ fontSize: 8, fontFamily: M, color: kind === "rewrite" ? C.am : C.bl, border: `1px solid ${kind === "rewrite" ? C.am : C.bl}66`, borderRadius: 3, padding: "1px 4px" }}>{kind === "rewrite" ? "REWRITE" : "TARGETED"}</span>}
                       {!anchoredIds.has(f.id) && f.editKind !== "NONE" && <span title="Not located in the document text — review from here" style={{ fontSize: 8, fontFamily: M, color: C.t4, border: `1px solid ${C.br}`, borderRadius: 3, padding: "1px 4px" }}>{f.editKind === "INSERTION" ? "INSERT" : "UNANCHORED"}</span>}
                     </div>
                     {decided && <span style={{ fontSize: 8.5, fontFamily: M, color: f.decision === "REJECTED" ? C.t4 : C.gn, border: `1px solid ${f.decision === "REJECTED" ? C.t4 : C.gn}`, borderRadius: 4, padding: "1px 6px" }}>{f.decision}</span>}
@@ -275,6 +299,7 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
 
                   {f.theirPosition && <div style={{ marginTop: 7, fontSize: 10.5, lineHeight: 1.4 }}><span style={{ fontFamily: M, fontSize: 8, color: C.rd }}>THEIRS</span><div style={{ color: C.t3 }}>{f.theirPosition.length > 180 ? f.theirPosition.slice(0, 180) + "…" : f.theirPosition}</div></div>}
                   {f.rationale && <div style={{ marginTop: 5, fontSize: 10, color: C.t4, fontStyle: "italic" }}>{f.rationale}</div>}
+                  {f.ourPosition && f.ourPosition !== f.suggestedText && <div style={{ marginTop: 5, fontSize: 9.5, lineHeight: 1.4 }}><span style={{ fontFamily: M, fontSize: 8, color: C.bl }}>PLAYBOOK STANDARD</span><div style={{ color: C.t3 }}>{f.ourPosition.length > 160 ? f.ourPosition.slice(0, 160) + "…" : f.ourPosition}</div></div>}
 
                   {editing?.id === f.id ? (
                     <div style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
