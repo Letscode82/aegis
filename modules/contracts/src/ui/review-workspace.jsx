@@ -102,6 +102,8 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
   const [err, setErr] = useState(null);
   const [activeId, setActiveId] = useState(null);
   const [editing, setEditing] = useState(null); // {id, text}
+  const [commenting, setCommenting] = useState(null); // {id, text, visibility}
+  const [commented, setCommented] = useState({}); // findingId -> true
   const [filter, setFilter] = useState("UNRESOLVED"); // ALL | UNRESOLVED | DEVIATIONS | HIGH
   const docRef = useRef(null);
   const spanRefs = useRef({});
@@ -129,6 +131,16 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
   const apply = () => run(async () => {
     const d = await api(`/api/contracts/${contractId}/reviews/${review.id}`, { method: "POST", body: JSON.stringify({ action: "apply" }) });
     setReview(d.review); onApplied?.();
+  });
+  // Comment, don't redline — leave a note/question on an issue for the deal
+  // team (INTERNAL) or the counterparty (SHARED) instead of (or besides) an edit.
+  const postComment = (f) => run(async () => {
+    const note = (commenting?.text || "").trim();
+    if (!note) { setCommenting(null); return; }
+    const body = `[${f.clauseType.replace(/_/g, " ")}] ${note}`;
+    await api(`/api/contracts/${contractId}/comments`, { method: "POST", body: JSON.stringify({ body, visibility: commenting?.visibility === "SHARED" ? "SHARED" : "INTERNAL" }) });
+    setCommented((m) => ({ ...m, [f.id]: true }));
+    setCommenting(null);
   });
 
   const s = review?.summary;
@@ -364,6 +376,25 @@ export function ReviewWorkspace({ contractId, draftText = "", canManage = true, 
                       <button style={btn("transparent", C.rd)} disabled={busy} onClick={() => decide(f.id, "reject")}>Reject</button>
                     </div>
                   )}
+
+                  {/* Comment, don't redline — leave a note/question for the deal team or counterparty */}
+                  {canManage && editing?.id !== f.id && (commenting?.id === f.id ? (
+                    <div style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+                      <textarea value={commenting.text} onChange={(e) => setCommenting({ ...commenting, text: e.target.value })} rows={3} placeholder="Leave a note or question on this issue…" style={{ width: "100%", boxSizing: "border-box", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 5, color: C.t1, fontFamily: F, fontSize: 11.5, padding: 8, resize: "vertical" }} />
+                      <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center", justifyContent: "flex-end" }}>
+                        <select value={commenting.visibility} onChange={(e) => setCommenting({ ...commenting, visibility: e.target.value })} style={{ ...btn("transparent", C.t2), textTransform: "none", letterSpacing: 0, cursor: "pointer", marginRight: "auto" }}>
+                          <option value="INTERNAL">Internal · deal team</option>
+                          <option value="SHARED">Shared · counterparty</option>
+                        </select>
+                        <button style={btn("transparent", C.t3)} onClick={() => setCommenting(null)}>Cancel</button>
+                        <button style={btn(C.bl, "#fff")} disabled={busy} onClick={() => postComment(f)}>Post comment</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 6, display: "flex", justifyContent: "flex-end" }} onClick={(e) => e.stopPropagation()}>
+                      <button style={{ ...btn("transparent", commented[f.id] ? C.gn : C.t3), border: "none", padding: "4px 6px" }} onClick={() => setCommenting({ id: f.id, text: "", visibility: "INTERNAL" })} title="Leave a note or question instead of (or besides) a redline">💬 {commented[f.id] ? "Commented · add another" : "Comment"}</button>
+                    </div>
+                  ))}
                 </div>
               );
             })}
