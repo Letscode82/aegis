@@ -72,4 +72,23 @@ describe("abstractContractMetadata — counterparty", () => {
   it("is null when no parties clause is present", () => {
     expect(abstractContractMetadata("No parties named here.").counterpartyName).toBeNull();
   });
+  it("does not run the capture into a trailing 'and shall …' clause", () => {
+    const m = abstractContractMetadata("This supply agreement is made between OneLegal Ltd and Soylent Group and shall take effect from 1 September 2024.");
+    expect(m.counterpartyName).toBe("Soylent Group");
+  });
+  it("stops at a comma before a 'dated' clause", () => {
+    const m = abstractContractMetadata("entered into between OneLegal Ltd and Snowflake Inc., dated 2 February 2026.");
+    expect(m.counterpartyName).toBe("Snowflake Inc");
+  });
+});
+
+describe("abstractContractMetadata — type prefers the title line", () => {
+  it("classifies a SOW that references its parent MSA in the body as a SOW", () => {
+    const text = "STATEMENT OF WORK NO. 4\n\nThis Statement of Work is issued under the Master Services Agreement between OneLegal Ltd and Umbrella Corp.";
+    expect(abstractContractMetadata(text).type).toBe("Statement of Work");
+  });
+  it("still reads type from the body when the first line is not title-like", () => {
+    const text = "Dear Sir,\n\nThis supply agreement is made between OneLegal Ltd and Soylent Group.";
+    expect(abstractContractMetadata(text).type).toBe("Supply Agreement");
+  });
 });

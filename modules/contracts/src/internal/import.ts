@@ -64,19 +64,27 @@ export function abstractContractMetadata(text: string, filename?: string): Abstr
   const firstLine = clean((raw.split(/\n/).find((l) => l.trim().length > 2) || ""));
 
   // Title: a title-looking first line, else the (cleaned) filename.
-  const fileBase = clean(String(filename || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "));
+  const fileBase = clean(String(filename || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/^\d+\s+/, ""));
   const title = firstLine && firstLine.length <= 100 && TITLE_HINT.test(firstLine)
     ? firstLine
     : (fileBase || firstLine || "Imported contract").slice(0, 160);
 
-  // Type from keyword rules.
-  const type = (TYPE_RULES.find((r) => r.test.test(raw))?.type) ?? "Other";
+  // Type from keyword rules. Prefer the title / first-line signal — a Statement
+  // of Work that references its parent Master Services Agreement in the body
+  // must still classify as a SOW — then fall back to the full text.
+  const type = (TYPE_RULES.find((r) => r.test.test(firstLine))?.type)
+    ?? (TYPE_RULES.find((r) => r.test.test(raw))?.type)
+    ?? "Other";
 
   // Counterparty: "between A and B" — take the second party (A is usually us).
   let counterpartyName: string | null = null;
-  const between = /between\s+(.+?)\s+and\s+(.+?)\s*(?:\(|,|\.|;|\bhaving\b|\bwhose\b|\bwith\b)/is.exec(raw);
-  if (between && between[2]) {
-    const cand = clean(between[2]).replace(/^the\s+/i, "").slice(0, 80);
+  const between = /between\s+(.+?)\s+and\s+(.+?)\s*(?:\(|,|\.|;|\bhaving\b|\bwhose\b|\bwith\b|\n|$)/is.exec(raw);
+  const secondParty = between?.[2];
+  if (secondParty) {
+    // Cut a trailing clause the capture ran into ("… and shall take effect",
+    // "… agrees", "… dated 1 Jan") without chopping a real "A and B" name.
+    const head = clean(secondParty).split(/\s+(?:and\s+(?:shall|agrees?|will|hereby|is)\b|shall\b|agrees?\b|dated\b|effective\b|having\b|whose\b)/i)[0] ?? "";
+    const cand = head.replace(/^the\s+/i, "").replace(/[.,;]+$/, "").trim().slice(0, 80);
     if (cand.length >= 2 && /[A-Za-z]/.test(cand)) counterpartyName = cand;
   }
 
@@ -159,14 +167,27 @@ export async function importLegacyContract(
   const status: ContractStatus = input.status ?? "EXECUTED";
   const origin: ContractOrigin = input.origin ?? "THIRD_PARTY";
 
-  // Match (never create) a counterparty by name.
+  // Match (never create) a counterparty by name. Exact (case-insensitive)
+  // first; then tolerant of trailing-punctuation differences the abstractor
+  // introduces (e.g. "Snowflake Inc" ↔ seeded "Snowflake Inc.").
   let counterpartyId: string | null = null;
   let counterpartyMatched = false;
   if (meta.counterpartyName) {
-    const cp = await prisma.counterparty.findFirst({
+    const normalize = (s: string) => s.toLowerCase().replace(/[.,;]+$/, "").trim();
+    const target = normalize(meta.counterpartyName);
+    let cp = await prisma.counterparty.findFirst({
       where: { organizationId, name: { equals: meta.counterpartyName, mode: "insensitive" } },
       select: { id: true },
     });
+    if (!cp) {
+      const candidates = await prisma.counterparty.findMany({
+        where: { organizationId, name: { startsWith: target.slice(0, 40), mode: "insensitive" } },
+        select: { id: true, name: true },
+        take: 10,
+      });
+      const hit = candidates.find((c) => normalize(c.name) === target);
+      if (hit) cp = { id: hit.id };
+    }
     if (cp) { counterpartyId = cp.id; counterpartyMatched = true; }
   }
 
