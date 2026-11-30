@@ -1706,6 +1706,11 @@ model IntakeRequestField {
   sortOrder     Int     @default(100)
   /// Options for select kinds: array of {value,label}.
   optionsJson   Json    @default("[]")
+  /// Conditional visibility: when set, the field shows only if another field's
+  /// value matches. Shape: { field: string, equals?: string|boolean, in?: string[] }.
+  /// Null = always shown. A hidden field is never required (the form + the
+  /// completeness gate only count VISIBLE required fields).
+  showWhenJson  Json?
 
   requestType IntakeRequestType @relation(fields: [requestTypeId], references: [id], onDelete: Cascade)
 

@@ -11,6 +11,14 @@
  */
 import { prisma, logAudit, getCurrentUser } from "@aegis/db";
 
+/** Conditional visibility for a field: show it only when another field's value
+ *  matches. `equals` for a single value, `in` for a set. */
+export interface ShowWhen {
+  field: string;
+  equals?: string | boolean;
+  in?: string[];
+}
+
 export interface RequestFieldDTO {
   id?: string;
   key: string;
@@ -19,6 +27,8 @@ export interface RequestFieldDTO {
   required: boolean;
   sortOrder: number;
   options: Array<{ value: string; label: string }>;
+  /** Progressive disclosure — null/omitted = always shown. */
+  showWhen?: ShowWhen | null;
 }
 
 export interface RequestTypeDTO {
@@ -82,6 +92,7 @@ type TypeRow = {
     required: boolean;
     sortOrder: number;
     optionsJson: unknown;
+    showWhenJson: unknown;
   }>;
 };
 
@@ -111,6 +122,7 @@ function toDTO(r: TypeRow): RequestTypeDTO {
         options: Array.isArray(f.optionsJson)
           ? (f.optionsJson as Array<{ value: string; label: string }>)
           : [],
+        showWhen: (f.showWhenJson as ShowWhen | null) ?? null,
       })),
   };
 }
@@ -244,6 +256,7 @@ function fieldCreateData(fields: Array<Omit<RequestFieldDTO, "id">> | undefined)
     required: !!f.required,
     sortOrder: typeof f.sortOrder === "number" ? f.sortOrder : (i + 1) * 10,
     optionsJson: (f.options ?? []) as never,
+    showWhenJson: (f.showWhen ?? null) as never,
   }));
 }
 
