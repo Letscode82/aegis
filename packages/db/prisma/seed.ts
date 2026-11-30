@@ -2168,13 +2168,17 @@ async function ensureRequesterPerson(
 // Section 4a — Intake request types (structured front-door forms)
 // ───────────────────────────────────────────────────────────────────
 //
-// Stands up the two demo request types whose names match the built-in
-// New-Request tiles ("NDA Request", "Contract Review"), so picking a tile
-// renders the type's required fields and gates submit on them. The
-// `paperSide` field drives the draft-vs-redline spawn: "our-paper" → draft
-// from template, "their-paper" → AI redline of the counterparty's paper.
-// These required-field sets are also the stage-one completeness contract the
-// handoff gate + the AI insufficient-info branch evaluate against.
+// Stands up the demo request types whose names match the built-in New-Request
+// tiles ("NDA Request", "Contract Review", "Vendor Due Diligence", "Privacy
+// Question", "IP Question"), so picking a tile renders the type's structured
+// fields and gates submit on the required ones. The `paperSide` field drives
+// the draft-vs-redline spawn: "our-paper" → draft from template, "their-paper"
+// → AI redline of the counterparty's paper. These required-field sets are the
+// stage-one completeness contract the handoff gate evaluates against — field
+// keys are aligned with the clarify extractors (counterpartyName / jurisdiction
+// / direction / requestType / dataSubjectName) so prose-derivation and the AI
+// extract-and-confirm pre-fill resolve them. The required/optional split is a
+// sensible default documented in docs/intake-request-types.md — tune there.
 
 const JURISDICTION_OPTIONS = [
   "India", "Delaware", "California", "New York",
@@ -2184,6 +2188,43 @@ const JURISDICTION_OPTIONS = [
 const PAPER_SIDE_OPTIONS = [
   { value: "our-paper", label: "Our paper (we send our template — AI drafts it)" },
   { value: "their-paper", label: "Their paper / opposing side (AI redlines theirs)" },
+];
+
+const NDA_DIRECTION_OPTIONS = [
+  { value: "Mutual", label: "Mutual" },
+  { value: "One-way (we disclose)", label: "One-way — we disclose" },
+  { value: "One-way (they disclose)", label: "One-way — they disclose" },
+];
+
+const SPEND_BAND_OPTIONS = [
+  { value: "<50k", label: "Under $50k / year" },
+  { value: "50k-250k", label: "$50k – $250k / year" },
+  { value: "250k-1m", label: "$250k – $1M / year" },
+  { value: ">1m", label: "Over $1M / year" },
+];
+
+const DSAR_TYPE_OPTIONS = [
+  { value: "Access", label: "Access" },
+  { value: "Erasure", label: "Erasure / deletion" },
+  { value: "Rectification", label: "Rectification" },
+  { value: "Portability", label: "Portability" },
+  { value: "Objection", label: "Objection / opt-out" },
+  { value: "General", label: "General privacy question" },
+];
+
+const PRIVACY_REGIME_OPTIONS = [
+  { value: "GDPR", label: "EU GDPR" },
+  { value: "UK-GDPR", label: "UK GDPR" },
+  { value: "CCPA", label: "US — CCPA/CPRA" },
+  { value: "Other", label: "Other / not sure" },
+];
+
+const IP_TYPE_OPTIONS = [
+  { value: "Trademark", label: "Trademark / brand" },
+  { value: "Patent", label: "Patent / invention" },
+  { value: "Copyright", label: "Copyright" },
+  { value: "TradeSecret", label: "Trade secret" },
+  { value: "Other", label: "Other / not sure" },
 ];
 
 const REQUEST_TYPE_SEED: Array<{
@@ -2207,14 +2248,12 @@ const REQUEST_TYPE_SEED: Array<{
     sortOrder: 10,
     fields: [
       { key: "counterpartyName", label: "Counterparty (full legal name)", kind: "text", required: true, sortOrder: 10 },
-      { key: "direction", label: "Direction", kind: "select", required: true, sortOrder: 20, options: [
-        { value: "Mutual", label: "Mutual" },
-        { value: "One-way (we disclose)", label: "One-way — we disclose" },
-        { value: "One-way (they disclose)", label: "One-way — they disclose" },
-      ] },
+      { key: "direction", label: "Direction", kind: "select", required: true, sortOrder: 20, options: NDA_DIRECTION_OPTIONS },
       { key: "purpose", label: "Purpose — what will be shared / evaluated", kind: "textarea", required: true, sortOrder: 30 },
       { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: true, sortOrder: 40, options: JURISDICTION_OPTIONS },
       { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 50, options: PAPER_SIDE_OPTIONS },
+      { key: "termMonths", label: "Term (months)", kind: "number", required: false, sortOrder: 60 },
+      { key: "effectiveDate", label: "Target effective date", kind: "date", required: false, sortOrder: 70 },
     ],
   },
   {
@@ -2226,10 +2265,63 @@ const REQUEST_TYPE_SEED: Array<{
     sortOrder: 20,
     fields: [
       { key: "counterpartyName", label: "Counterparty (full legal name)", kind: "text", required: true, sortOrder: 10 },
-      { key: "purpose", label: "What is this contract for?", kind: "textarea", required: true, sortOrder: 20 },
-      { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: true, sortOrder: 30, options: JURISDICTION_OPTIONS },
-      { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 40, options: PAPER_SIDE_OPTIONS },
-      { key: "contractValue", label: "Estimated value (USD)", kind: "number", required: false, sortOrder: 50 },
+      { key: "contractKind", label: "Contract type", kind: "select", required: true, sortOrder: 20, options: [
+        { value: "MSA", label: "Master Services Agreement" },
+        { value: "SOW", label: "Statement of Work" },
+        { value: "License", label: "License Agreement" },
+        { value: "DPA", label: "Data Processing Addendum" },
+        { value: "Reseller", label: "Reseller / Partner" },
+        { value: "Other", label: "Other / not sure" },
+      ] },
+      { key: "purpose", label: "What is this contract for?", kind: "textarea", required: true, sortOrder: 30 },
+      { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: true, sortOrder: 40, options: JURISDICTION_OPTIONS },
+      { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 50, options: PAPER_SIDE_OPTIONS },
+      { key: "contractValue", label: "Estimated value (USD)", kind: "number", required: false, sortOrder: 60 },
+      { key: "involvesPersonalData", label: "Involves personal data?", kind: "boolean", required: false, sortOrder: 70 },
+    ],
+  },
+  {
+    key: "vendor-due-diligence",
+    name: "Vendor Due Diligence",
+    workstream: "Procurement",
+    description: "Standard onboarding diligence for a new or renewing vendor.",
+    stages: ["Triage", "Diligence", "Legal Review", "Complete"],
+    sortOrder: 30,
+    fields: [
+      { key: "counterpartyName", label: "Vendor (full legal name)", kind: "text", required: true, sortOrder: 10 },
+      { key: "service", label: "What will the vendor provide?", kind: "textarea", required: true, sortOrder: 20 },
+      { key: "spendBand", label: "Annual spend", kind: "select", required: true, sortOrder: 30, options: SPEND_BAND_OPTIONS },
+      { key: "involvesPersonalData", label: "Will they process personal data?", kind: "boolean", required: false, sortOrder: 40 },
+      { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: false, sortOrder: 50, options: JURISDICTION_OPTIONS },
+    ],
+  },
+  {
+    key: "privacy-question",
+    name: "Privacy Question",
+    workstream: "Privacy",
+    description: "DSAR, GDPR/CCPA question, or a data-processing query.",
+    stages: ["Triage", "Assessment", "Response", "Complete"],
+    sortOrder: 40,
+    fields: [
+      { key: "requestType", label: "Kind of privacy request", kind: "select", required: true, sortOrder: 10, options: DSAR_TYPE_OPTIONS },
+      { key: "dataSubjectName", label: "Data subject (if a specific person)", kind: "text", required: false, sortOrder: 20 },
+      { key: "regime", label: "Applicable regime", kind: "select", required: false, sortOrder: 30, options: PRIVACY_REGIME_OPTIONS },
+      { key: "purpose", label: "Describe the request", kind: "textarea", required: true, sortOrder: 40 },
+      { key: "jurisdiction", label: "Jurisdiction", kind: "select", required: false, sortOrder: 50, options: JURISDICTION_OPTIONS },
+    ],
+  },
+  {
+    key: "ip-question",
+    name: "IP Question",
+    workstream: "Trademarks",
+    description: "Trademark, patent, copyright or trade-secret question.",
+    stages: ["Triage", "Assessment", "Response", "Complete"],
+    sortOrder: 50,
+    fields: [
+      { key: "ipType", label: "Kind of IP", kind: "select", required: true, sortOrder: 10, options: IP_TYPE_OPTIONS },
+      { key: "subject", label: "Mark / title / subject", kind: "text", required: true, sortOrder: 20 },
+      { key: "purpose", label: "What do you need?", kind: "textarea", required: true, sortOrder: 30 },
+      { key: "jurisdiction", label: "Jurisdiction(s)", kind: "select", required: false, sortOrder: 40, options: JURISDICTION_OPTIONS },
     ],
   },
 ];
