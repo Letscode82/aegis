@@ -31,6 +31,40 @@ export interface PMTicket {
   /** Phase 2 — cumulative logged hands-on effort (minutes) across the ticket's
    *  delivery tasks. 0 / absent when nothing was logged. */
   workMinutes?: number;
+  /** Phase 3 — the ticket's current primary assignee (User id + display name),
+   *  for the workload/capacity view. Null when unassigned. */
+  assigneeUserId?: string | null;
+  assigneeName?: string | null;
+  /** Phase 3 — the ticket needed at least one Request-For-Information (a
+   *  completeness/clarity gap). Feeds the department "needed-more-info" rate. */
+  hadRfi?: boolean;
+}
+
+/** Phase 3 — per-assignee capacity view. Framed as WORKLOAD (who is carrying
+ *  how much), not a speed ranking: open queue depth + active load + the median
+ *  cycle of what they touch. */
+export interface WorkloadRow {
+  userId: string;
+  name: string;
+  /** Non-terminal tickets currently assigned (the live queue they hold). */
+  openCount: number;
+  /** All tickets assigned in the window (throughput context). */
+  totalCount: number;
+  medianCycleMs: number;
+}
+
+/** Phase 3 — per-department coaching scorecard. A coaching signal, not a
+ *  verdict: normalize by volume + complexity before acting. */
+export interface DeptScorecardRow {
+  department: string;
+  volume: number;
+  medianCycleMs: number;
+  /** Share of cycle spent in queue (0..1), over logged-effort tickets. */
+  waitRatio: number;
+  /** Share auto-triaged by an AI agent (0..1). */
+  aiTriagedRate: number;
+  /** Share that needed a follow-up RFI — the "filed incomplete" rate (0..1). */
+  neededMoreInfoRate: number;
 }
 
 export interface StageStat {
@@ -62,6 +96,10 @@ export interface ProcessMiningSummary {
   byType: GroupStat[];
   byDepartment: GroupStat[];
   deflection: { aiTriaged: number; total: number; rate: number };
+  /** Phase 3 — per-assignee workload/capacity (sorted by open queue depth). */
+  workload: WorkloadRow[];
+  /** Phase 3 — per-department coaching scorecard. */
+  departmentScorecard: DeptScorecardRow[];
   /**
    * Phase 2 — wait-vs-work split (ticket-level). Cycle time = total elapsed;
    * work = logged hands-on effort on the ticket's tasks; wait = the remainder
@@ -198,6 +236,8 @@ export function summarizeProcessMining(tickets: PMTicket[], horizonDays: number,
     byType: groupBy((t) => t.type || null),
     byDepartment: groupBy((t) => t.department || null),
     deflection: { aiTriaged, total: tickets.length, rate: tickets.length ? Math.round((aiTriaged / tickets.length) * 100) / 100 : 0 },
+    workload: summarizeWorkload(tickets, now),
+    departmentScorecard: buildDepartmentScorecard(tickets, now),
     effort: {
       loggedTickets: loggedIdx.length,
       totalWorkMs,
@@ -208,6 +248,86 @@ export function summarizeProcessMining(tickets: PMTicket[], horizonDays: number,
       waitRatio: totalCycleMs > 0 ? Math.round((totalWaitMs / totalCycleMs) * 1000) / 1000 : 0,
     },
   };
+}
+
+/** Phase 3 — per-assignee workload (pure). Sorted by open queue depth desc. */
+export function summarizeWorkload(tickets: PMTicket[], now: number = Date.now()): WorkloadRow[] {
+  const m = new Map<string, { name: string; open: number; cycles: number[] }>();
+  for (const t of tickets) {
+    const id = t.assigneeUserId;
+    if (!id) continue;
+    const g = m.get(id) ?? { name: t.assigneeName || id, open: 0, cycles: [] };
+    if (!t.terminal) g.open += 1;
+    g.cycles.push(ticketCycleMs(t, now));
+    if (t.assigneeName) g.name = t.assigneeName;
+    m.set(id, g);
+  }
+  return [...m.entries()]
+    .map(([userId, g]) => ({
+      userId,
+      name: g.name,
+      openCount: g.open,
+      totalCount: g.cycles.length,
+      medianCycleMs: median(g.cycles),
+    }))
+    .sort((a, b) => b.openCount - a.openCount || b.totalCount - a.totalCount);
+}
+
+/** Phase 3 — per-department coaching scorecard (pure). */
+export function buildDepartmentScorecard(tickets: PMTicket[], now: number = Date.now()): DeptScorecardRow[] {
+  const m = new Map<string, PMTicket[]>();
+  for (const t of tickets) {
+    const d = t.department;
+    if (!d) continue;
+    const arr = m.get(d) ?? [];
+    arr.push(t);
+    m.set(d, arr);
+  }
+  return [...m.entries()]
+    .map(([department, ts]) => {
+      const cycles = ts.map((t) => ticketCycleMs(t, now));
+      const logged = ts
+        .map((t, i) => ((t.workMinutes ?? 0) > 0 ? ticketWorkWaitMs(t, cycles[i]!) : null))
+        .filter((x): x is { workMs: number; waitMs: number } => x !== null);
+      const totalCycle = logged.reduce((a, _, i) => a + logged[i]!.workMs + logged[i]!.waitMs, 0);
+      const totalWait = logged.reduce((a, x) => a + x.waitMs, 0);
+      const aiTriaged = ts.filter((t) => t.agentProcessedAt != null).length;
+      const neededInfo = ts.filter((t) => t.hadRfi).length;
+      const rate = (n: number) => (ts.length ? Math.round((n / ts.length) * 1000) / 1000 : 0);
+      return {
+        department,
+        volume: ts.length,
+        medianCycleMs: median(cycles),
+        waitRatio: totalCycle > 0 ? Math.round((totalWait / totalCycle) * 1000) / 1000 : 0,
+        aiTriagedRate: rate(aiTriaged),
+        neededMoreInfoRate: rate(neededInfo),
+      };
+    })
+    .sort((a, b) => b.volume - a.volume);
+}
+
+/** Serialize the department scorecard to CSV (pure). RFC-4180 quoting. */
+export function scorecardToCsv(rows: DeptScorecardRow[]): string {
+  const esc = (v: string | number) => {
+    const s = String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const hoursFromMs = (ms: number) => Math.round((ms / 3_600_000) * 10) / 10;
+  const header = [
+    "Department", "Volume", "Median cycle (hours)", "Wait ratio %",
+    "AI-triaged %", "Needed-more-info %",
+  ];
+  const lines = rows.map((r) =>
+    [
+      esc(r.department),
+      r.volume,
+      hoursFromMs(r.medianCycleMs),
+      Math.round(r.waitRatio * 100),
+      Math.round(r.aiTriagedRate * 100),
+      Math.round(r.neededMoreInfoRate * 100),
+    ].join(","),
+  );
+  return [header.join(","), ...lines].join("\n");
 }
 
 // ── DB entry point ───────────────────────────────────────────────────
@@ -221,10 +341,25 @@ export async function getProcessMiningSummary(organizationId: string, horizonDay
     where: { organizationId, submittedAt: { gte: cutoff } },
     select: {
       type: true, department: true, status: true, submittedAt: true,
-      agentProcessedAt: true, stageTimestampsJson: true,
+      agentProcessedAt: true, stageTimestampsJson: true, assignedToUserId: true,
       tasks: { select: { effortMinutes: true } },
+      _count: { select: { rfis: true } },
     },
   });
+
+  // Resolve assignee display names in one query (Phase 3 workload view).
+  const assigneeIds = Array.from(
+    new Set(rows.map((r) => r.assignedToUserId).filter((x): x is string => !!x)),
+  );
+  const nameById = new Map<string, string>();
+  if (assigneeIds.length) {
+    const users = await prisma.user.findMany({
+      where: { id: { in: assigneeIds } },
+      select: { id: true, name: true },
+    });
+    for (const u of users) nameById.set(u.id, u.name ?? u.id);
+  }
+
   const tickets: PMTicket[] = rows.map((r) => ({
     type: r.type,
     department: r.department ?? null,
@@ -234,6 +369,9 @@ export async function getProcessMiningSummary(organizationId: string, horizonDay
     stageTimestamps: Array.isArray(r.stageTimestampsJson) ? (r.stageTimestampsJson as unknown as PMStamp[]) : [],
     terminal: TERMINAL_STATUSES.has(String(r.status)),
     workMinutes: (r.tasks ?? []).reduce((a, t) => a + (t.effortMinutes ?? 0), 0),
+    assigneeUserId: r.assignedToUserId ?? null,
+    assigneeName: r.assignedToUserId ? (nameById.get(r.assignedToUserId) ?? r.assignedToUserId) : null,
+    hadRfi: (r._count?.rfis ?? 0) > 0,
   }));
   return summarizeProcessMining(tickets, horizonDays);
 }
