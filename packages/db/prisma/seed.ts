@@ -1969,6 +1969,9 @@ async function main() {
     `[seed] system_boot_audit=${bootRowAdded ? "added" : "already present"}`,
   );
 
+  const rtCount = await seedRequestTypes(org.id);
+  console.log(`[seed] intake_request_types=${rtCount}`);
+
   const tk = await seedTickets(org.id);
   console.log(
     `[seed] tickets=${tk.ticketCount} recommendations=${tk.recCount} conversation_messages=${tk.convCount} auto_persons=${tk.autoPersonCount}`,
@@ -2159,6 +2162,122 @@ async function ensureRequesterPerson(
     },
   });
   return id;
+}
+
+// ───────────────────────────────────────────────────────────────────
+// Section 4a — Intake request types (structured front-door forms)
+// ───────────────────────────────────────────────────────────────────
+//
+// Stands up the two demo request types whose names match the built-in
+// New-Request tiles ("NDA Request", "Contract Review"), so picking a tile
+// renders the type's required fields and gates submit on them. The
+// `paperSide` field drives the draft-vs-redline spawn: "our-paper" → draft
+// from template, "their-paper" → AI redline of the counterparty's paper.
+// These required-field sets are also the stage-one completeness contract the
+// handoff gate + the AI insufficient-info branch evaluate against.
+
+const JURISDICTION_OPTIONS = [
+  "India", "Delaware", "California", "New York",
+  "United Kingdom", "European Union", "Germany", "Singapore", "Other",
+].map((v) => ({ value: v, label: v }));
+
+const PAPER_SIDE_OPTIONS = [
+  { value: "our-paper", label: "Our paper (we send our template — AI drafts it)" },
+  { value: "their-paper", label: "Their paper / opposing side (AI redlines theirs)" },
+];
+
+const REQUEST_TYPE_SEED: Array<{
+  key: string;
+  name: string;
+  workstream: string;
+  description: string;
+  stages: string[];
+  sortOrder: number;
+  fields: Array<{
+    key: string; label: string; kind: string; required: boolean;
+    sortOrder: number; options?: Array<{ value: string; label: string }>;
+  }>;
+}> = [
+  {
+    key: "nda-request",
+    name: "NDA Request",
+    workstream: "Contracts",
+    description: "Standard NDA — our template or redline of the counterparty's.",
+    stages: ["Triage", "Draft", "Legal Review", "Complete"],
+    sortOrder: 10,
+    fields: [
+      { key: "counterpartyName", label: "Counterparty (full legal name)", kind: "text", required: true, sortOrder: 10 },
+      { key: "direction", label: "Direction", kind: "select", required: true, sortOrder: 20, options: [
+        { value: "Mutual", label: "Mutual" },
+        { value: "One-way (we disclose)", label: "One-way — we disclose" },
+        { value: "One-way (they disclose)", label: "One-way — they disclose" },
+      ] },
+      { key: "purpose", label: "Purpose — what will be shared / evaluated", kind: "textarea", required: true, sortOrder: 30 },
+      { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: true, sortOrder: 40, options: JURISDICTION_OPTIONS },
+      { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 50, options: PAPER_SIDE_OPTIONS },
+    ],
+  },
+  {
+    key: "contract-review",
+    name: "Contract Review",
+    workstream: "Contracts",
+    description: "Review or draft a commercial contract against the playbook.",
+    stages: ["Triage", "Review", "Negotiation", "Complete"],
+    sortOrder: 20,
+    fields: [
+      { key: "counterpartyName", label: "Counterparty (full legal name)", kind: "text", required: true, sortOrder: 10 },
+      { key: "purpose", label: "What is this contract for?", kind: "textarea", required: true, sortOrder: 20 },
+      { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: true, sortOrder: 30, options: JURISDICTION_OPTIONS },
+      { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 40, options: PAPER_SIDE_OPTIONS },
+      { key: "contractValue", label: "Estimated value (USD)", kind: "number", required: false, sortOrder: 50 },
+    ],
+  },
+];
+
+async function seedRequestTypes(orgId: string): Promise<number> {
+  for (const rt of REQUEST_TYPE_SEED) {
+    const existing = await prisma.intakeRequestType.findUnique({
+      where: { organizationId_key: { organizationId: orgId, key: rt.key } },
+      select: { id: true },
+    });
+    if (existing) {
+      // Replace fields wholesale for idempotency (same shape as the admin edit).
+      await prisma.intakeRequestField.deleteMany({ where: { requestTypeId: existing.id } });
+      await prisma.intakeRequestType.update({
+        where: { id: existing.id },
+        data: {
+          name: rt.name,
+          workstream: rt.workstream,
+          description: rt.description,
+          active: true,
+          stagesJson: rt.stages as never,
+          sortOrder: rt.sortOrder,
+          fields: { create: rt.fields.map((f) => ({
+            key: f.key, label: f.label, kind: f.kind, required: f.required,
+            sortOrder: f.sortOrder, optionsJson: (f.options ?? []) as never,
+          })) },
+        },
+      });
+    } else {
+      await prisma.intakeRequestType.create({
+        data: {
+          organizationId: orgId,
+          key: rt.key,
+          name: rt.name,
+          workstream: rt.workstream,
+          description: rt.description,
+          active: true,
+          stagesJson: rt.stages as never,
+          sortOrder: rt.sortOrder,
+          fields: { create: rt.fields.map((f) => ({
+            key: f.key, label: f.label, kind: f.kind, required: f.required,
+            sortOrder: f.sortOrder, optionsJson: (f.options ?? []) as never,
+          })) },
+        },
+      });
+    }
+  }
+  return REQUEST_TYPE_SEED.length;
 }
 
 async function seedTickets(orgId: string) {
