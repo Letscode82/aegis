@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { summarizeProcessMining, ticketStageSegments, type PMTicket } from "../src/internal/process-mining/server";
+import {
+  summarizeProcessMining,
+  ticketStageSegments,
+  summarizeWorkload,
+  buildDepartmentScorecard,
+  scorecardToCsv,
+  type PMTicket,
+} from "../src/internal/process-mining/server";
 
 const HOUR = 3600_000;
 const iso = (h: number) => new Date(Date.UTC(2026, 0, 1, h, 0, 0)).toISOString();
@@ -108,5 +115,61 @@ describe("summarizeProcessMining", () => {
     expect(cr.medianWorkMs).toBe(3 * HOUR);
     expect(cr.medianWaitMs).toBe(8 * HOUR);
     expect(cr.waitRatio).toBeCloseTo(8 / 11, 3);
+  });
+});
+
+// ── Phase 3 — workload + department scorecard ────────────────────────
+const P3: PMTicket[] = [
+  { type: "NDA Request", department: "Sales", status: "IN_REVIEW", terminal: false,
+    submittedAt: new Date(iso(0)), agentProcessedAt: new Date(iso(0)), hadRfi: true,
+    assigneeUserId: "u-amy", assigneeName: "Amy",
+    stageTimestamps: [{ stage: "new", at: iso(0) }, { stage: "review", at: iso(2) }] },
+  { type: "NDA Request", department: "Sales", status: "CLOSED", terminal: true,
+    submittedAt: new Date(iso(0)), agentProcessedAt: new Date(iso(0)), hadRfi: false, workMinutes: 60,
+    assigneeUserId: "u-amy", assigneeName: "Amy",
+    stageTimestamps: [{ stage: "new", at: iso(0) }, { stage: "complete", at: iso(10) }] },
+  { type: "Contract Review", department: "Procurement", status: "IN_REVIEW", terminal: false,
+    submittedAt: new Date(iso(0)), agentProcessedAt: null, hadRfi: false,
+    assigneeUserId: "u-ben", assigneeName: "Ben",
+    stageTimestamps: [{ stage: "new", at: iso(0) }, { stage: "review", at: iso(1) }] },
+];
+
+describe("summarizeWorkload", () => {
+  const w = summarizeWorkload(P3, NOW);
+  it("ranks assignees by open queue depth", () => {
+    expect(w[0]!.name).toBe("Amy");
+    expect(w[0]!.openCount).toBe(1); // one non-terminal of her two
+    expect(w[0]!.totalCount).toBe(2);
+    expect(w.find((r) => r.name === "Ben")!.openCount).toBe(1);
+  });
+  it("skips unassigned tickets", () => {
+    const none = summarizeWorkload([{ ...P3[0]!, assigneeUserId: null, assigneeName: null }], NOW);
+    expect(none).toEqual([]);
+  });
+});
+
+describe("buildDepartmentScorecard", () => {
+  const sc = buildDepartmentScorecard(P3, NOW);
+  it("computes per-department volume, AI-triage and needed-more-info rates", () => {
+    const sales = sc.find((r) => r.department === "Sales")!;
+    expect(sales.volume).toBe(2);
+    expect(sales.aiTriagedRate).toBe(1); // both Sales tickets agent-processed
+    expect(sales.neededMoreInfoRate).toBe(0.5); // one of two had an RFI
+    const proc = sc.find((r) => r.department === "Procurement")!;
+    expect(proc.aiTriagedRate).toBe(0);
+  });
+  it("sorts by volume desc", () => {
+    expect(sc[0]!.department).toBe("Sales");
+  });
+});
+
+describe("scorecardToCsv", () => {
+  it("emits a header + one row per department, quoting commas", () => {
+    const csv = scorecardToCsv([
+      { department: "Sales, West", volume: 3, medianCycleMs: 3_600_000, waitRatio: 0.8, aiTriagedRate: 1, neededMoreInfoRate: 0.33 },
+    ]);
+    const lines = csv.split("\n");
+    expect(lines[0]).toContain("Department,Volume");
+    expect(lines[1]).toBe('"Sales, West",3,1,80,100,33');
   });
 });

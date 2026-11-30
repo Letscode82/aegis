@@ -95,10 +95,16 @@ export function OperationsTab() {
           <div style={{ fontSize: 16, fontFamily: SR }}>Time &amp; Motion</div>
           <div style={{ fontSize: 11, color: C.t3 }}>Where requests spend time — stage, type, and department. Dwell is mostly queue time, not a performance score.</div>
         </div>
-        <div style={{ display: "flex", gap: 5 }}>
-          {[7, 30, 90].map((h) => (
-            <span key={h} onClick={() => setHorizon(h)} style={{ cursor: "pointer", fontSize: 10, fontFamily: M, padding: "4px 10px", borderRadius: 4, border: `1px solid ${horizon === h ? C.cy : C.br}`, color: horizon === h ? C.cy : C.t3, fontWeight: horizon === h ? 700 : 400 }}>{h}d</span>
-          ))}
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 5 }}>
+            {[7, 30, 90].map((h) => (
+              <span key={h} onClick={() => setHorizon(h)} style={{ cursor: "pointer", fontSize: 10, fontFamily: M, padding: "4px 10px", borderRadius: 4, border: `1px solid ${horizon === h ? C.cy : C.br}`, color: horizon === h ? C.cy : C.t3, fontWeight: horizon === h ? 700 : 400 }}>{h}d</span>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 5 }}>
+            <a href={`/api/intake/process-mining/scorecard?horizon=${horizon}&format=csv`} style={{ textDecoration: "none", fontSize: 10, fontFamily: M, padding: "4px 10px", borderRadius: 4, border: `1px solid ${C.br}`, color: C.t2 }} title="Department coaching scorecard (CSV)">⬇ CSV</a>
+            <a href={`/api/intake/process-mining/scorecard?horizon=${horizon}&format=json`} target="_blank" rel="noreferrer" style={{ textDecoration: "none", fontSize: 10, fontFamily: M, padding: "4px 10px", borderRadius: 4, border: `1px solid ${C.br}`, color: C.t2 }} title="Department coaching scorecard (JSON)">⬇ JSON</a>
+          </div>
         </div>
       </div>
 
@@ -160,8 +166,45 @@ export function OperationsTab() {
             </Panel>
           </div>
 
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+            <Panel title="Workload — who's carrying what" hint="Open queue depth per assignee · capacity view, not a speed ranking">
+              {(d.workload || []).length === 0 ? <div style={{ fontSize: 11, color: C.t4 }}>No assigned requests in range.</div> :
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 8.5, fontFamily: M, color: C.t4, letterSpacing: 1, textTransform: "uppercase", paddingBottom: 5, borderBottom: `1px solid ${C.br}` }}>
+                    <span>Assignee</span><span>Open · total · median cycle</span>
+                  </div>
+                  {d.workload.slice(0, 10).map((w) => (
+                    <div key={w.userId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, padding: "5px 0", borderBottom: `1px solid ${C.br}22` }}>
+                      <span style={{ color: C.t2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 150 }} title={w.name}>{w.name}</span>
+                      <span style={{ fontFamily: M, color: C.t3 }}>
+                        <span style={{ color: w.openCount >= 5 ? C.am : C.t2, fontWeight: 700 }}>{w.openCount}</span> open · {w.totalCount} · {fmtDur(w.medianCycleMs)}
+                      </span>
+                    </div>
+                  ))}
+                </>}
+            </Panel>
+            <Panel title="Department coaching scorecard" hint="Normalize by volume — a coaching signal, not a verdict. Export ↑">
+              {(d.departmentScorecard || []).length === 0 ? <div style={{ fontSize: 11, color: C.t4 }}>No department data.</div> :
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1.4fr .6fr .8fr .7fr .9fr", fontSize: 8.5, fontFamily: M, color: C.t4, letterSpacing: .5, textTransform: "uppercase", paddingBottom: 5, borderBottom: `1px solid ${C.br}`, gap: 4 }}>
+                    <span>Dept</span><span style={{ textAlign: "right" }}>Vol</span><span style={{ textAlign: "right" }}>Cycle</span><span style={{ textAlign: "right" }}>Queue</span><span style={{ textAlign: "right" }}>Incompl.</span>
+                  </div>
+                  {d.departmentScorecard.map((r) => (
+                    <div key={r.department} style={{ display: "grid", gridTemplateColumns: "1.4fr .6fr .8fr .7fr .9fr", fontSize: 11, padding: "5px 0", borderBottom: `1px solid ${C.br}22`, gap: 4, alignItems: "center" }}>
+                      <span style={{ color: C.t2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={r.department}>{r.department}</span>
+                      <span style={{ textAlign: "right", fontFamily: M, color: C.t3 }}>{r.volume}</span>
+                      <span style={{ textAlign: "right", fontFamily: M, color: C.t3 }}>{fmtDur(r.medianCycleMs)}</span>
+                      <span style={{ textAlign: "right", fontFamily: M, color: r.waitRatio >= 0.7 ? C.rd : C.t3 }}>{Math.round(r.waitRatio * 100)}%</span>
+                      <span style={{ textAlign: "right", fontFamily: M, color: r.neededMoreInfoRate >= 0.5 ? C.am : C.t3 }}>{Math.round(r.neededMoreInfoRate * 100)}%</span>
+                    </div>
+                  ))}
+                  <div style={{ fontSize: 9, fontFamily: M, color: C.t4, marginTop: 6 }}>“Incompl.” = share that needed a follow-up info request — a filed-incomplete signal.</div>
+                </>}
+            </Panel>
+          </div>
+
           <div style={{ marginTop: 12, fontSize: 9.5, fontFamily: M, color: C.t4, lineHeight: 1.5 }}>
-            Dwell time is mostly time-in-queue, not time-in-hand — read it as a process signal for coaching, not an individual performance score. Normalize by volume and complexity before acting. The wait-vs-work split is ticket-level and covers only requests with logged effort, so it reads the shape of the delay, not a timesheet.
+            Dwell time is mostly time-in-queue, not time-in-hand — read it as a process signal for coaching, not an individual performance score. Normalize by volume and complexity before acting. The wait-vs-work split is ticket-level and covers only requests with logged effort, so it reads the shape of the delay, not a timesheet. The workload view is capacity (who holds how much), not a speed ranking.
           </div>
         </>
       )}
