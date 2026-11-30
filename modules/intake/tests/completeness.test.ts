@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   evaluateCompleteness,
+  suggestFieldValues,
   type CompletenessField,
 } from "../src/internal/completeness/server";
 
@@ -104,6 +105,20 @@ describe("evaluateCompleteness", () => {
     const off = evaluateCompleteness({ fields, values: { involvesPersonalData: false } });
     expect(off.complete).toBe(true);
     expect(off.requiredCount).toBe(0);
+  });
+
+  it("suggestFieldValues pre-fills the prose-extractable fields (extract-and-confirm)", () => {
+    const fields: CompletenessField[] = [
+      { key: "counterpartyName", label: "Counterparty", kind: "text", required: true },
+      { key: "jurisdiction", label: "Jurisdiction", kind: "select", required: true },
+      { key: "direction", label: "Direction", kind: "select", required: true },
+      { key: "purpose", label: "Purpose", kind: "textarea", required: true },
+    ];
+    const v = suggestFieldValues(fields, "Mutual NDA with Acme Inc under Delaware law");
+    expect(v.counterpartyName).toBe("Acme Inc");
+    expect(v.jurisdiction).toBe("Delaware");
+    expect(v.direction).toBe("Mutual");
+    expect(v.purpose).toBeUndefined(); // free-form, not prose-extractable
   });
 
   it("a conditional required field blocks once its condition is met", () => {

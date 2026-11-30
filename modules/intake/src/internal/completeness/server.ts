@@ -150,6 +150,20 @@ export function extractableMissing(result: CompletenessResult): CompletenessFiel
   return result.missing.filter((f) => PROSE_EXTRACTABLE_KEYS.has(f.key));
 }
 
+/**
+ * Extract-and-confirm: given a request type's fields and the requester's free
+ * text, suggest values for the fields the deterministic extractors can recover
+ * (counterparty, jurisdiction, direction, DSAR type, …). The UI pre-fills these
+ * for the requester to CONFIRM or correct — it never files on their behalf.
+ * Pure. Returns only the keys it could resolve. */
+export function suggestFieldValues(
+  fields: CompletenessField[],
+  text: string,
+): Record<string, string> {
+  const clarifyShaped = (fields || []).map(completenessToClarify);
+  return extractFields(text || "", clarifyShaped);
+}
+
 /** A clarify catalog field → the completeness/field shape (always required). */
 function clarifyToCompleteness(f: ClarifyField): CompletenessField {
   return {
