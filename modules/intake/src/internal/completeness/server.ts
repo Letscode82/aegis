@@ -30,6 +30,12 @@ import {
   type ClarifyField,
 } from "../clarify/server";
 
+export interface ShowWhen {
+  field: string;
+  equals?: string | boolean;
+  in?: string[];
+}
+
 export interface CompletenessField {
   key: string;
   label: string;
@@ -37,6 +43,22 @@ export interface CompletenessField {
   kind: string;
   required: boolean;
   options?: Array<{ value: string; label: string }>;
+  /** Conditional visibility — a hidden field is never required. */
+  showWhen?: ShowWhen | null;
+}
+
+/** A field is visible when it has no condition or its condition matches the
+ *  supplied values. Mirrors the client `evalShowWhen`. */
+export function isFieldVisible(field: CompletenessField, values: Record<string, unknown>): boolean {
+  const sw = field.showWhen;
+  if (!sw || !sw.field) return true;
+  const v = values[sw.field];
+  if (Array.isArray(sw.in)) return sw.in.map(String).includes(String(v));
+  if (sw.equals !== undefined) {
+    if (typeof sw.equals === "boolean") return (v === true || v === "true") === sw.equals;
+    return String(v) === String(sw.equals);
+  }
+  return true;
 }
 
 export interface CompletenessResult {
@@ -81,7 +103,8 @@ export function evaluateCompleteness(input: {
 }): CompletenessResult {
   const values = input.values || {};
   const derived = input.derived || {};
-  const required = (input.fields || []).filter((f) => f.required);
+  // A hidden conditional field is never required (progressive disclosure).
+  const required = (input.fields || []).filter((f) => f.required && isFieldVisible(f, values));
 
   const missing: CompletenessField[] = [];
   const satisfiedKeys: string[] = [];
@@ -192,6 +215,7 @@ export async function getTicketCompleteness(
           options: Array.isArray(f.optionsJson)
             ? (f.optionsJson as Array<{ value: string; label: string }>)
             : [],
+          showWhen: (f.showWhenJson as ShowWhen | null) ?? null,
         }));
     }
   }

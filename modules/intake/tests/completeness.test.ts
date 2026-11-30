@@ -94,4 +94,27 @@ describe("evaluateCompleteness", () => {
     expect(r.requiredCount).toBe(0);
     expect(r.score).toBe(1);
   });
+
+  it("a hidden conditional required field does not block completeness", () => {
+    const fields: CompletenessField[] = [
+      { key: "involvesPersonalData", label: "Personal data?", kind: "boolean", required: false },
+      { key: "dataCategories", label: "What data?", kind: "textarea", required: true, showWhen: { field: "involvesPersonalData", equals: true } },
+    ];
+    // Toggle off → the conditional field is hidden → not required → complete.
+    const off = evaluateCompleteness({ fields, values: { involvesPersonalData: false } });
+    expect(off.complete).toBe(true);
+    expect(off.requiredCount).toBe(0);
+  });
+
+  it("a conditional required field blocks once its condition is met", () => {
+    const fields: CompletenessField[] = [
+      { key: "involvesPersonalData", label: "Personal data?", kind: "boolean", required: false },
+      { key: "dataCategories", label: "What data?", kind: "textarea", required: true, showWhen: { field: "involvesPersonalData", equals: true } },
+    ];
+    const on = evaluateCompleteness({ fields, values: { involvesPersonalData: true } });
+    expect(on.complete).toBe(false);
+    expect(on.missing.map((f) => f.key)).toEqual(["dataCategories"]);
+    const filled = evaluateCompleteness({ fields, values: { involvesPersonalData: true, dataCategories: "emails" } });
+    expect(filled.complete).toBe(true);
+  });
 });

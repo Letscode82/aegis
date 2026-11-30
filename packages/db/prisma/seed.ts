@@ -2237,6 +2237,7 @@ const REQUEST_TYPE_SEED: Array<{
   fields: Array<{
     key: string; label: string; kind: string; required: boolean;
     sortOrder: number; options?: Array<{ value: string; label: string }>;
+    showWhen?: { field: string; equals?: string | boolean; in?: string[] };
   }>;
 }> = [
   {
@@ -2278,6 +2279,8 @@ const REQUEST_TYPE_SEED: Array<{
       { key: "paperSide", label: "Whose paper?", kind: "select", required: true, sortOrder: 50, options: PAPER_SIDE_OPTIONS },
       { key: "contractValue", label: "Estimated value (USD)", kind: "number", required: false, sortOrder: 60 },
       { key: "involvesPersonalData", label: "Involves personal data?", kind: "boolean", required: false, sortOrder: 70 },
+      // Conditional: only when personal data is involved — required *then*.
+      { key: "dataCategories", label: "What personal data is involved?", kind: "textarea", required: true, sortOrder: 75, showWhen: { field: "involvesPersonalData", equals: true } },
     ],
   },
   {
@@ -2292,6 +2295,8 @@ const REQUEST_TYPE_SEED: Array<{
       { key: "service", label: "What will the vendor provide?", kind: "textarea", required: true, sortOrder: 20 },
       { key: "spendBand", label: "Annual spend", kind: "select", required: true, sortOrder: 30, options: SPEND_BAND_OPTIONS },
       { key: "involvesPersonalData", label: "Will they process personal data?", kind: "boolean", required: false, sortOrder: 40 },
+      // Conditional: surfaces only when they process personal data.
+      { key: "dataCategories", label: "What personal data will they process?", kind: "textarea", required: true, sortOrder: 45, showWhen: { field: "involvesPersonalData", equals: true } },
       { key: "jurisdiction", label: "Governing-law jurisdiction", kind: "select", required: false, sortOrder: 50, options: JURISDICTION_OPTIONS },
     ],
   },
@@ -2347,6 +2352,7 @@ async function seedRequestTypes(orgId: string): Promise<number> {
           fields: { create: rt.fields.map((f) => ({
             key: f.key, label: f.label, kind: f.kind, required: f.required,
             sortOrder: f.sortOrder, optionsJson: (f.options ?? []) as never,
+            showWhenJson: (f.showWhen ?? null) as never,
           })) },
         },
       });
@@ -2364,6 +2370,7 @@ async function seedRequestTypes(orgId: string): Promise<number> {
           fields: { create: rt.fields.map((f) => ({
             key: f.key, label: f.label, kind: f.kind, required: f.required,
             sortOrder: f.sortOrder, optionsJson: (f.options ?? []) as never,
+            showWhenJson: (f.showWhen ?? null) as never,
           })) },
         },
       });

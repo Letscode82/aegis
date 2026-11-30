@@ -17,10 +17,28 @@ export function humanizeKey(key) {
     .trim();
 }
 
-/** Required fields with no meaningful value yet (drives canSubmit). */
+/** Conditional visibility — a field shows only when its showWhen condition
+ *  matches the current values. No condition → always visible. Shape:
+ *  { field, equals?: string|boolean, in?: string[] }. */
+export function evalShowWhen(showWhen, values) {
+  if (!showWhen || !showWhen.field) return true;
+  const v = values?.[showWhen.field];
+  if (Array.isArray(showWhen.in)) return showWhen.in.map(String).includes(String(v));
+  if (showWhen.equals !== undefined) {
+    if (typeof showWhen.equals === "boolean") return (v === true || v === "true") === showWhen.equals;
+    return String(v) === String(showWhen.equals);
+  }
+  return true;
+}
+export function isFieldVisible(field, values) {
+  return evalShowWhen(field?.showWhen, values);
+}
+
+/** Required + VISIBLE fields with no meaningful value yet (drives canSubmit).
+ *  A hidden field is never required — progressive disclosure. */
 export function missingRequiredFields(fields, values) {
   return (fields || [])
-    .filter((f) => f.required)
+    .filter((f) => f.required && isFieldVisible(f, values))
     .filter((f) => {
       const v = values?.[f.key];
       if (f.kind === "boolean") return v !== true && v !== false;
@@ -30,10 +48,11 @@ export function missingRequiredFields(fields, values) {
 }
 
 /** "Label: value" lines appended to the description so the classifier
- *  and the agent read the structured answers too. */
+ *  and the agent read the structured answers too. Only visible fields. */
 export function fieldValuesToLines(fields, values) {
   const out = [];
   for (const f of fields || []) {
+    if (!isFieldVisible(f, values)) continue;
     const v = values?.[f.key];
     if (v === undefined || v === null || String(v).trim() === "") continue;
     const rendered = f.kind === "boolean" ? (v === true || v === "true" ? "Yes" : "No") : String(v);
@@ -86,7 +105,9 @@ function FieldInput({ field, value, onChange }) {
 export function DynamicFields({ typeName, fields, values, onChange }) {
   const phone = useIsNarrow(640); // W4-3 — one column on phones
   if (!fields || fields.length === 0) return null;
-  const sorted = [...fields].sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
+  const sorted = [...fields]
+    .filter((f) => isFieldVisible(f, values))
+    .sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100));
   return (
     <div style={{ margin: "4px 0 12px", padding: 12, background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${C.tl}`, borderRadius: 5 }}>
       <div style={{ fontSize: 9.5, fontFamily: M, color: C.tl, letterSpacing: 1.5, textTransform: "uppercase", fontWeight: 600, marginBottom: 10 }}>
