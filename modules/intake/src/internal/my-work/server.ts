@@ -224,8 +224,17 @@ export interface MyRequestDTO {
   /** Most recent chain-sealed audit action on this ticket, if any. */
   lastActivity: { action: string; at: string } | null;
   /** CW-5 — an outstanding information request the reviewer needs the
-   *  requester to answer. Null when nothing is pending. */
-  openRfi: { id: string; question: string; askedByName: string; askedAt: string } | null;
+   *  requester to answer. Null when nothing is pending. `requestedFields` is
+   *  the structured completeness ask (missing required inputs), or null for a
+   *  free-text question; `askedByType` is "USER" | "AGENT" | "SYSTEM". */
+  openRfi: {
+    id: string;
+    question: string;
+    askedByName: string;
+    askedByType: string;
+    askedAt: string;
+    requestedFields: Array<{ key: string; label: string; kind: string; required: boolean; options?: Array<{ value: string; label: string }> }> | null;
+  } | null;
 }
 
 /**
@@ -281,7 +290,7 @@ export async function getMyRequests(
     ? await prisma.intakeRfi.findMany({
         where: { organizationId, ticketId: { in: ids }, status: "OPEN" },
         orderBy: { createdAt: "desc" },
-        select: { id: true, ticketId: true, question: true, askedByName: true, createdAt: true },
+        select: { id: true, ticketId: true, question: true, askedByName: true, askedByType: true, requestedFieldsJson: true, createdAt: true },
       })
     : [];
   // First (newest) open RFI per ticket.
@@ -306,7 +315,16 @@ export async function getMyRequests(
       descSnippet: (t.description || "").slice(0, 120),
       lastActivity: last ? { action: last.action, at: last.timestamp.toISOString() } : null,
       openRfi: rfi
-        ? { id: rfi.id, question: rfi.question, askedByName: rfi.askedByName, askedAt: rfi.createdAt.toISOString() }
+        ? {
+            id: rfi.id,
+            question: rfi.question,
+            askedByName: rfi.askedByName,
+            askedByType: rfi.askedByType ?? "USER",
+            askedAt: rfi.createdAt.toISOString(),
+            requestedFields: Array.isArray(rfi.requestedFieldsJson)
+              ? (rfi.requestedFieldsJson as Array<{ key: string; label: string; kind: string; required: boolean; options?: Array<{ value: string; label: string }> }>)
+              : null,
+          }
         : null,
     };
   });

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { C, F, M, SR, Card, Pill } from "@aegis/ui";
+import { DynamicFields, missingRequiredFields } from "./request-fields";
 
 // ── W1-2 · My Requests — the requester's status portal (issue #104) ──
 //
@@ -48,41 +49,68 @@ const relTime = (iso) => {
 // reads legal's question and replies without leaving "My requests";
 // answering flips the RFI to ANSWERED and triage resumes.
 function RfiAnswerBlock({ ticketId, rfi, onAnswered }) {
+  const structured = Array.isArray(rfi.requestedFields) && rfi.requestedFields.length > 0;
   const [text, setText] = useState("");
+  const [values, setValues] = useState({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+
+  const missing = structured ? missingRequiredFields(rfi.requestedFields, values) : [];
+  const byAgent = rfi.askedByType === "AGENT" || rfi.askedByType === "SYSTEM";
+
   const submit = async () => {
-    if (!text.trim()) { setErr("Enter your answer before submitting."); return; }
+    if (structured) {
+      if (missing.length > 0) { setErr(`Please complete: ${missing.join(", ")}`); return; }
+    } else if (!text.trim()) {
+      setErr("Enter your answer before submitting."); return;
+    }
     setBusy(true); setErr(null);
     try {
+      const body = structured
+        ? { action: "answer", answerValues: values }
+        : { action: "answer", answer: text.trim() };
       const r = await fetch(`/api/intake/tickets/${encodeURIComponent(ticketId)}/rfi/${encodeURIComponent(rfi.id)}`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "answer", answer: text.trim() }),
+        body: JSON.stringify(body),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || `Submit failed (HTTP ${r.status})`);
-      onAnswered?.();
+      onAnswered?.(d.resumed);
     } catch (e) { setErr(String(e.message || e)); setBusy(false); }
   };
+
   return (
     <div style={{ marginTop: 9, padding: "10px 12px", background: C.amG, border: `1px solid ${C.am}55`, borderRadius: 5 }}>
       <div style={{ fontSize: 9.5, fontFamily: M, color: C.am, letterSpacing: 1, textTransform: "uppercase", fontWeight: 700, marginBottom: 4 }}>
-        ⤷ Legal needs more information
+        {byAgent ? "⤷ The AI needs more information to proceed" : "⤷ Legal needs more information"}
       </div>
       <div style={{ fontSize: 11.5, color: C.t1, fontFamily: F, lineHeight: 1.5, marginBottom: 2 }}>{rfi.question}</div>
-      <div style={{ fontSize: 9, fontFamily: M, color: C.t4, marginBottom: 8 }}>asked by {rfi.askedByName} · {relTime(rfi.askedAt)}</div>
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="Type your answer…"
-        rows={3}
-        style={{ width: "100%", resize: "vertical", background: C.s1, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "7px 9px", boxSizing: "border-box" }}
-      />
+      <div style={{ fontSize: 9, fontFamily: M, color: C.t4, marginBottom: 8 }}>
+        asked by {rfi.askedByName} · {relTime(rfi.askedAt)}{structured ? " · fill in the details below" : ""}
+      </div>
+
+      {structured ? (
+        <DynamicFields
+          typeName="Details needed"
+          fields={rfi.requestedFields}
+          values={values}
+          onChange={(k, v) => setValues((fv) => ({ ...fv, [k]: v }))}
+        />
+      ) : (
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Type your answer…"
+          rows={3}
+          style={{ width: "100%", resize: "vertical", background: C.s1, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "7px 9px", boxSizing: "border-box" }}
+        />
+      )}
+
       {err && <div style={{ fontSize: 10, color: C.rd, fontFamily: M, marginTop: 5 }}>{err}</div>}
       <div style={{ marginTop: 7 }}>
         <button type="button" onClick={busy ? undefined : submit} disabled={busy}
           style={{ padding: "6px 14px", background: C.cy, color: C.bg, border: "none", borderRadius: 3, fontSize: 9.5, fontFamily: M, letterSpacing: 1, textTransform: "uppercase", fontWeight: 700, cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }}>
-          {busy ? "Sending…" : "Send answer"}
+          {busy ? "Sending…" : structured ? "Submit details" : "Send answer"}
         </button>
       </div>
     </div>

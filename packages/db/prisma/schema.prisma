@@ -1899,15 +1899,29 @@ model IntakeRfi {
   ticketId       String
   status         IntakeRfiStatus @default(OPEN)
 
-  /// The reviewer's clarifying question to the requester.
+  /// The clarifying question to the requester (always set — a human-readable
+  /// prompt even for a structured field request, for history + notifications).
   question String
-  /// Who asked (the triage reviewer). User id + denormalized name so the
-  /// requester-facing surface and the ledger render without a join.
+  /// Who asked. User id + denormalized name so the requester-facing surface
+  /// and the ledger render without a join.
   askedById   String
   askedByName String
+  /// Who raised this: "USER" (a triage reviewer), "AGENT" (an AI agent that
+  /// found it lacked an input), or "SYSTEM" (the deterministic completeness
+  /// gate). Drives the requester-facing attribution + the audit actor type.
+  askedByType String @default("USER")
+
+  /// Structured completeness ask: the missing IntakeRequestFields this RFI
+  /// requests, as [{key,label,kind,required,options}]. Null for a free-text
+  /// reviewer question. When present, the requester answers a mini-form and
+  /// the values merge back into IntakeTicket.requestFieldValuesJson.
+  requestedFieldsJson Json?
 
   /// The requester's answer, once provided.
   answer       String?
+  /// Structured answer for a field request: {key: value}, merged into the
+  /// ticket's requestFieldValuesJson on answer. Null for a free-text answer.
+  answerValuesJson Json?
   answeredAt   DateTime?
   /// Person id of the requester who answered (resolved server-side).
   answeredById String?

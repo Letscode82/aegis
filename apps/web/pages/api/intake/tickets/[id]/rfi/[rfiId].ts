@@ -19,6 +19,8 @@ import {
   RfiValidationError,
   RfiForbiddenError,
 } from "@aegis/intake/rfi";
+import { getTicketCompleteness } from "@aegis/intake/completeness";
+import { runLadderAgentForTicket } from "@aegis/intake/agent-run";
 import { requireActor } from "../../../../../../lib/matter-actor";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -44,17 +46,42 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!actor) return;
 
   try {
-    const rfi =
-      action === "answer"
-        ? await answerRfi(
-            actor.organizationId,
-            id,
-            rfiId,
-            { answer: typeof body.answer === "string" ? body.answer : "" },
-            { req, res },
-          )
-        : await cancelRfi(actor.organizationId, id, rfiId, { req, res });
-    return res.status(200).json({ ok: true, rfi });
+    if (action === "cancel") {
+      const rfi = await cancelRfi(actor.organizationId, id, rfiId, { req, res });
+      return res.status(200).json({ ok: true, rfi });
+    }
+
+    const rfi = await answerRfi(
+      actor.organizationId,
+      id,
+      rfiId,
+      {
+        answer: typeof body.answer === "string" ? body.answer : "",
+        answerValues:
+          body.answerValues && typeof body.answerValues === "object"
+            ? (body.answerValues as Record<string, unknown>)
+            : null,
+      },
+      { req, res },
+    );
+
+    // Auto-resume: when the requester answered a structured completeness RFI and
+    // the request is now complete, re-run the agent so the AI picks the work
+    // back up without a human having to nudge it. Best-effort — the answer has
+    // already landed; the gate inside the runner re-parks if still incomplete.
+    let resumed = false;
+    if (rfi.requestedFields && rfi.requestedFields.length > 0) {
+      try {
+        const completeness = await getTicketCompleteness(actor.organizationId, id);
+        if (completeness && completeness.complete) {
+          const result = await runLadderAgentForTicket(actor.organizationId, id);
+          resumed = !!result && !result.parked;
+        }
+      } catch (e) {
+        console.error("[rfi answer] auto-resume failed:", e);
+      }
+    }
+    return res.status(200).json({ ok: true, rfi, resumed });
   } catch (err) {
     if (err instanceof RfiTicketNotFoundError || err instanceof RfiNotFoundError)
       return res.status(404).json({ ok: false, error: err.message });
