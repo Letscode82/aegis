@@ -31,6 +31,7 @@ import { CockpitStepPanel } from "./cockpit-step-panel";
 import { MyWorkTab } from "./my-work";
 import { MyRequestsTab } from "./my-requests";
 import { PoolOpsTab } from "./pool-ops";
+import { OperationsTab } from "./operations-tab.jsx";
 import { DynamicFields, missingRequiredFields, fieldValuesToLines, RequestFieldValues } from "./request-fields";
 import { upload as blobUpload } from "@vercel/blob/client";
 import { TicketTimelinePanel } from "./timeline-panel";
@@ -2734,6 +2735,7 @@ export function IntakeView(){
     {id:"selfserve",label:"Self-Service",icon:"◈",count:SELF_SERVE_ARTICLES.length},
     {divider:true},
     {id:"sla",label:"SLA Dashboard",icon:"◔"},
+    {id:"operations",label:"Time & Motion",icon:"⧗"},
     {id:"poolops",label:"Pool Ops",icon:"⛁"},
     // Smart Routing tab retired from the nav — the governance ladder
     // (Workflow Designer) is the routing brain now: it owns which agent
@@ -2804,6 +2806,7 @@ export function IntakeView(){
     {/* v7.2 preserved tabs */}
     {tab==="inbox"&&<InboxTab store={store} sel={sel} setSel={setSel}/>}
     {tab==="sla"&&<SLATab store={store}/>}
+    {tab==="operations"&&<OperationsTab/>}
     {tab==="poolops"&&<PoolOpsTab/>}
     {tab==="routing"&&<RoutingTab rules={routingRules} loading={routingRules===null&&!routingError} error={routingError} onRuleUpdated={onRuleUpdated} onRuleCreated={onRuleCreated} onRuleDeleted={onRuleDeleted} assignees={routingAssignees} canManage={canManageRouting}/>}
     {tab==="teams"&&<TeamsTab canManage={canManageRouting}/>}
