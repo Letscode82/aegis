@@ -35,9 +35,20 @@ import { lookupCounterpartyRelationship } from "../counterparty/server";
 import { screenAgainstSanctions } from "../sanctions/server";
 import { syncAgentDecisionForTicket } from "../agent-decision/server";
 import { resolveEffectiveAgentIdForType } from "../request-types/server";
-import { getTicketCompleteness, extractableMissing, type CompletenessField } from "../completeness/server";
+import { getTicketCompleteness, type CompletenessField } from "../completeness/server";
 import { openCompletenessRfi } from "../rfi/server";
-import { assessInfoSufficiency } from "../info-sufficiency/server";
+
+/**
+ * The irreplaceable "who/what is this about" facts — the only ones whose
+ * absence blocks a FREE-TEXT request from being worked. If the agent knows the
+ * counterparty / adverse party / data subject it can draft, defaulting the rest
+ * (direction, jurisdiction, purpose, …) to the stated or sensible values and
+ * flagging them as assumptions for the human reviewer. This keeps the AI
+ * delivering the work product instead of over-asking. (A configured
+ * request-type form still hard-gates on ALL its required fields — that contract
+ * is the customer's explicit choice; see the request-type branch below.)
+ */
+const CRITICAL_INFO_KEYS = new Set(["counterpartyName", "dataSubjectName", "matterName"]);
 
 /** The recommendation fields this runner reads off the JS agent result. */
 interface AgentRecShape {
@@ -137,34 +148,31 @@ export async function runAgentForTicketServer(
 ): Promise<ServerAgentResult> {
   ensureWiring();
   return als.run({ organizationId }, async () => {
-    // Stage-one completeness gate — never route an underspecified request to an
-    // agent. Two layers:
-    //   • request-type contract → HARD gate on the missing required fields
-    //     (deterministic; seeded NDA/Contract requests carry a requestTypeId).
-    //   • free-text / legacy ticket → the AI reads the request and decides if it
-    //     has enough to proceed, naming the specific facts it needs. Degrades to
-    //     the deterministic extractable-missing set when no model is available,
-    //     so a model outage never parks a well-formed ticket (the always-asked
-    //     purpose/summary fields are excluded from the fallback).
-    // Either way, when the request is underspecified we open a structured RFI to
-    // the requester (AGENT actor — "the AI asked") and PARK; the answer route
-    // re-runs this once the request is complete.
+    // Stage-one completeness gate — never route an *un-workable* request to an
+    // agent. Two layers, both deterministic (no model round-trip on the dispatch
+    // path, so the ladder's AI step is never delayed):
+    //   • request-type contract → HARD gate on ALL missing required fields. The
+    //     customer defined those fields as required, so an incomplete typed
+    //     request is genuinely incomplete. (The New-Request form enforces them
+    //     client-side, so this is the server-side backstop.)
+    //   • free-text / legacy ticket → park ONLY when a CRITICAL fact is missing
+    //     (the counterparty / party the agent cannot draft without). Everything
+    //     else the agent drafts with defaults + assumptions — so a reasonable
+    //     request like "Mutual NDA with Acme, Delaware law" is DRAFTED, not
+    //     bounced back for a "purpose".
+    // When we do park, we open a structured RFI to the requester (AGENT actor —
+    // "the AI asked") and stop; the answer route re-runs this once complete.
     const completeness = await getTicketCompleteness(organizationId, ticket.id);
     let parkNeeds: CompletenessField[] | null = null;
-    let gateKind: "completeness" | "ai-sufficiency" | null = null;
+    let gateKind: "completeness" | "critical-info" | null = null;
     if (completeness && completeness.source === "request-type" && !completeness.complete) {
       parkNeeds = completeness.missing;
       gateKind = "completeness";
     } else if (completeness && completeness.source === "clarify-catalog") {
-      const suff = await assessInfoSufficiency({
-        category: ticket.type ?? "",
-        description: ticket.desc ?? "",
-        catalog: completeness.fields,
-        fallbackNeeds: extractableMissing(completeness),
-      });
-      if (!suff.sufficient && suff.needs.length > 0) {
-        parkNeeds = suff.needs;
-        gateKind = "ai-sufficiency";
+      const criticalMissing = completeness.missing.filter((f) => CRITICAL_INFO_KEYS.has(f.key));
+      if (criticalMissing.length > 0) {
+        parkNeeds = criticalMissing;
+        gateKind = "critical-info";
       }
     }
     if (parkNeeds && parkNeeds.length > 0) {

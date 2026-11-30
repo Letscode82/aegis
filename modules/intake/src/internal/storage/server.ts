@@ -182,6 +182,9 @@ type V8Ticket = {
    * null/object writes through.
    */
   requestFieldValues?: Record<string, unknown> | null;
+  /** An outstanding information request the AI/reviewer raised — the ticket is
+   *  PARKED awaiting the requester, not "running". Null when none is open. */
+  openRfi?: { id: string; question: string; askedByType: string } | null;
 };
 
 // ── Read path: assemble v8 ticket array from DB rows ─────────────────
@@ -194,6 +197,12 @@ async function loadTicketsV8(orgId: string): Promise<V8Ticket[]> {
       recommendations: { orderBy: { createdAt: "desc" }, take: 1 },
       conversation: { orderBy: { timestamp: "asc" } },
       approvalGateUser: { select: { name: true } },
+      rfis: {
+        where: { status: "OPEN" },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { id: true, question: true, askedByType: true },
+      },
     },
     orderBy: { submittedAt: "desc" },
   });
@@ -257,6 +266,9 @@ async function loadTicketsV8(orgId: string): Promise<V8Ticket[]> {
       approvalGateUserName: t.approvalGateUser?.name ?? null,
       requestFieldValues:
         (t.requestFieldValuesJson as Record<string, unknown> | null) ?? null,
+      openRfi: t.rfis[0]
+        ? { id: t.rfis[0].id, question: t.rfis[0].question, askedByType: t.rfis[0].askedByType }
+        : null,
     };
   });
 }
