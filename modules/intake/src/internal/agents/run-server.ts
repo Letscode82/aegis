@@ -35,6 +35,8 @@ import { lookupCounterpartyRelationship } from "../counterparty/server";
 import { screenAgainstSanctions } from "../sanctions/server";
 import { syncAgentDecisionForTicket } from "../agent-decision/server";
 import { resolveEffectiveAgentIdForType } from "../request-types/server";
+import { getTicketCompleteness } from "../completeness/server";
+import { openCompletenessRfi } from "../rfi/server";
 
 /** The recommendation fields this runner reads off the JS agent result. */
 interface AgentRecShape {
@@ -117,6 +119,9 @@ export interface ServerAgentResult {
   suggestedAction: string | null;
   confidence: number | null;
   degraded: boolean;
+  /** True when the stage-one completeness gate parked the ticket (an RFI was
+   *  opened for missing inputs) instead of running the agent. */
+  parked?: boolean;
 }
 
 /**
@@ -131,6 +136,47 @@ export async function runAgentForTicketServer(
 ): Promise<ServerAgentResult> {
   ensureWiring();
   return als.run({ organizationId }, async () => {
+    // Stage-one completeness gate (hard, AI-asks-directly). Never route an
+    // underspecified request to an agent: evaluate the request type's required
+    // inputs, and if any are missing, open a structured RFI to the requester
+    // for exactly those fields and PARK — the agent does not run until the
+    // requester answers (the answer route re-runs this once it's complete).
+    // Only the configured request-type contract hard-gates. The clarify
+    // catalog fallback stays advisory (its purpose/summary fields are never
+    // prose-extractable, so hard-gating free-text/legacy tickets on them would
+    // park every existing ticket) — the AI insufficient-info branch handles
+    // those cases. Seeded NDA/Contract requests carry a requestTypeId → gated.
+    const completeness = await getTicketCompleteness(organizationId, ticket.id);
+    if (completeness && !completeness.complete && completeness.source === "request-type") {
+      const gate = await openCompletenessRfi(
+        organizationId,
+        ticket.id,
+        { id: null, name: "AEGIS Intake Agent", type: "AGENT" },
+        { completeness },
+      );
+      await logAudit({
+        organizationId,
+        actorId: null,
+        actorType: "AGENT",
+        action: "intake.ticket.parked_incomplete",
+        resourceType: "IntakeTicket",
+        resourceId: ticket.id,
+        afterJson: {
+          missingFields: completeness.missing.map((f) => f.key),
+          rfiId: gate.rfi?.id ?? null,
+          rfiOpened: gate.opened,
+        },
+        metadata: { source: "server-agent-runner", gate: "completeness" },
+      });
+      return {
+        agentId: null,
+        suggestedAction: "awaiting-info",
+        confidence: null,
+        degraded: false,
+        parked: true,
+      };
+    }
+
     const t = {
       id: ticket.id,
       from: ticket.from ?? "",

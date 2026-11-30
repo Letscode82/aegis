@@ -18,6 +18,11 @@
  * `intake:read_own_tickets`.
  */
 import { prisma, logAudit, getCurrentUser } from "@aegis/db";
+import {
+  getTicketCompleteness,
+  type CompletenessField,
+  type TicketCompleteness,
+} from "../completeness/server";
 
 export interface RfiDTO {
   id: string;
@@ -26,7 +31,13 @@ export interface RfiDTO {
   question: string;
   askedById: string;
   askedByName: string;
+  /** "USER" | "AGENT" | "SYSTEM" — who raised the request. */
+  askedByType: string;
+  /** Structured field request (missing required inputs), or null for free text. */
+  requestedFields: CompletenessField[] | null;
   answer: string | null;
+  /** Structured answer {key: value}, or null for a free-text answer. */
+  answerValues: Record<string, unknown> | null;
   answeredAt: string | null;
   answeredById: string | null;
   cancelledAt: string | null;
@@ -71,7 +82,10 @@ function toDTO(r: {
   question: string;
   askedById: string;
   askedByName: string;
+  askedByType?: string | null;
+  requestedFieldsJson?: unknown;
   answer: string | null;
+  answerValuesJson?: unknown;
   answeredAt: Date | null;
   answeredById: string | null;
   cancelledAt: Date | null;
@@ -85,7 +99,15 @@ function toDTO(r: {
     question: r.question,
     askedById: r.askedById,
     askedByName: r.askedByName,
+    askedByType: r.askedByType ?? "USER",
+    requestedFields: Array.isArray(r.requestedFieldsJson)
+      ? (r.requestedFieldsJson as CompletenessField[])
+      : null,
     answer: r.answer,
+    answerValues:
+      r.answerValuesJson && typeof r.answerValuesJson === "object"
+        ? (r.answerValuesJson as Record<string, unknown>)
+        : null,
     answeredAt: r.answeredAt ? r.answeredAt.toISOString() : null,
     answeredById: r.answeredById,
     cancelledAt: r.cancelledAt ? r.cancelledAt.toISOString() : null,
@@ -183,6 +205,84 @@ export async function sendRfi(
   return toDTO(created);
 }
 
+/** Human-readable prompt for a structured field request. */
+function buildFieldRequestQuestion(missing: CompletenessField[]): string {
+  const labels = missing.map((f) => f.label).join(", ");
+  return `Before we can proceed, please provide: ${labels}.`;
+}
+
+export interface CompletenessRfiResult {
+  /** True when a new structured RFI was created by this call. */
+  opened: boolean;
+  rfi: RfiDTO | null;
+  completeness: TicketCompleteness | null;
+}
+
+/**
+ * The stage-one completeness gate. Evaluates whether a ticket carries every
+ * required input; if not, opens (or reuses) a structured RFI for exactly the
+ * missing fields so the requester can supply them. Idempotent — reuses an
+ * existing OPEN RFI rather than stacking a second one. Called by the AI agent
+ * runner before it routes a ticket (and reusable by any human-review gate).
+ *
+ * `actor.type` records who raised it ("AGENT" / "SYSTEM" / "USER"); the audit
+ * row's actorType mirrors it. Pass a precomputed `completeness` to skip a
+ * redundant query.
+ */
+export async function openCompletenessRfi(
+  organizationId: string,
+  ticketId: string,
+  actor: { id: string | null; name: string | null; type: "USER" | "AGENT" | "SYSTEM" },
+  opts: { completeness?: TicketCompleteness | null; question?: string } = {},
+): Promise<CompletenessRfiResult> {
+  const completeness =
+    opts.completeness ?? (await getTicketCompleteness(organizationId, ticketId));
+  if (!completeness || completeness.complete || completeness.missing.length === 0) {
+    return { opened: false, rfi: null, completeness };
+  }
+
+  // Idempotent: never stack a second open request.
+  const existingOpen = await prisma.intakeRfi.findFirst({
+    where: { organizationId, ticketId, status: "OPEN" },
+    orderBy: { createdAt: "desc" },
+  });
+  if (existingOpen) {
+    return { opened: false, rfi: toDTO(existingOpen), completeness };
+  }
+
+  const question = opts.question?.trim() || buildFieldRequestQuestion(completeness.missing);
+  const created = await prisma.intakeRfi.create({
+    data: {
+      organizationId,
+      ticketId,
+      status: "OPEN",
+      question,
+      askedById: actor.id ?? "system",
+      askedByName: actor.name ?? (actor.type === "AGENT" ? "AEGIS Agent" : "AEGIS"),
+      askedByType: actor.type,
+      requestedFieldsJson: completeness.missing as never,
+    },
+  });
+
+  await logAudit({
+    organizationId,
+    actorId: actor.id,
+    actorType: actor.type,
+    action: "intake.ticket.rfi_sent",
+    resourceType: "IntakeTicket",
+    resourceId: ticketId,
+    afterJson: {
+      rfiId: created.id,
+      question,
+      missingFields: completeness.missing.map((f) => f.key),
+      structured: true,
+    },
+    metadata: { source: "completeness-gate", raisedBy: actor.type },
+  });
+
+  return { opened: true, rfi: toDTO(created), completeness };
+}
+
 /**
  * The ticket's requester answers an OPEN RFI. Self-scoped: the session
  * caller must be the requester on the ticket (matched by Person.userId, or
@@ -193,10 +293,31 @@ export async function answerRfi(
   organizationId: string,
   ticketId: string,
   rfiId: string,
-  input: { answer: string },
+  input: { answer?: string; answerValues?: Record<string, unknown> | null },
   ctx: Ctx = {},
 ): Promise<RfiDTO> {
-  const answer = (input.answer || "").trim();
+  const rawValues = input.answerValues && typeof input.answerValues === "object"
+    ? input.answerValues
+    : null;
+  // Keep only non-empty supplied values.
+  const answerValues: Record<string, unknown> = {};
+  if (rawValues) {
+    for (const [k, v] of Object.entries(rawValues)) {
+      if (v === undefined || v === null) continue;
+      if (typeof v === "string" && v.trim() === "") continue;
+      answerValues[k] = typeof v === "string" ? v.trim() : v;
+    }
+  }
+  const hasStructured = Object.keys(answerValues).length > 0;
+
+  // A free-text answer, or one synthesized from the structured values so the
+  // ledger + history always carry a human-readable record.
+  let answer = (input.answer || "").trim();
+  if (!answer && hasStructured) {
+    answer = Object.entries(answerValues)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("; ");
+  }
   if (answer.length < 1) {
     throw new RfiValidationError("Enter your answer before submitting.");
   }
@@ -206,7 +327,12 @@ export async function answerRfi(
 
   const ticket = await prisma.intakeTicket.findFirst({
     where: { id: ticketId, organizationId },
-    select: { id: true, requesterId: true, requester: { select: { userId: true, email: true } } },
+    select: {
+      id: true,
+      requesterId: true,
+      requestFieldValuesJson: true,
+      requester: { select: { userId: true, email: true } },
+    },
   });
   if (!ticket) throw new RfiTicketNotFoundError(ticketId);
 
@@ -226,11 +352,27 @@ export async function answerRfi(
     throw new RfiValidationError("This request for information is no longer open.");
   }
 
+  // Merge the structured answers into the ticket's field values so the agent /
+  // reviewer sees the now-complete request. The completeness re-check + any
+  // auto-resume happen in the caller (the answer route) to keep this module
+  // free of a dependency on the agent runner.
+  if (hasStructured) {
+    const existing =
+      ticket.requestFieldValuesJson && typeof ticket.requestFieldValuesJson === "object"
+        ? (ticket.requestFieldValuesJson as Record<string, unknown>)
+        : {};
+    await prisma.intakeTicket.update({
+      where: { id: ticket.id },
+      data: { requestFieldValuesJson: { ...existing, ...answerValues } as never },
+    });
+  }
+
   const updated = await prisma.intakeRfi.update({
     where: { id: rfi.id },
     data: {
       status: "ANSWERED",
       answer,
+      answerValuesJson: hasStructured ? (answerValues as never) : undefined,
       answeredAt: new Date(),
       answeredById: ticket.requesterId,
     },
@@ -244,8 +386,12 @@ export async function answerRfi(
     resourceType: "IntakeTicket",
     resourceId: ticketId,
     beforeJson: { rfiId: rfi.id, status: "OPEN" },
-    afterJson: { rfiId: rfi.id, status: "ANSWERED" },
-    metadata: { source: "my-requests" },
+    afterJson: {
+      rfiId: rfi.id,
+      status: "ANSWERED",
+      ...(hasStructured ? { fieldsSupplied: Object.keys(answerValues) } : {}),
+    },
+    metadata: { source: "my-requests", structured: hasStructured },
   });
 
   return toDTO(updated);
