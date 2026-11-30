@@ -436,6 +436,9 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
   const[fieldValues,setFieldValues]=useState({});
   const selectedReqTypeId=selectedReqType?selectedReqType.id:null;
   useEffect(()=>{ setFieldValues({}); },[selectedReqTypeId]);
+  // Review-before-file step: the final per-step gate. Clicking "Review" shows a
+  // read-back of everything captured; "Confirm & file" actually submits.
+  const[reviewing,setReviewing]=useState(false);
 
   // Extract-and-confirm — AI reads the free-text description and pre-fills the
   // structured fields it can recover; the requester confirms/corrects before
@@ -519,6 +522,8 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
     : descWithFields;
   const missingFields=selectedReqType?missingRequiredFields(selectedReqType.fields,fieldValues):[];
   const canSubmit=!!form.from&&(form.desc.length>=10||docs.length>0)&&missingFields.length===0&&!busy&&!docBusy;
+  // Drop back out of review if an edit makes the form invalid again.
+  useEffect(()=>{ if(!canSubmit) setReviewing(false); },[canSubmit]);
 
   // Triage classification reads the ticket TYPE + the human-authored
   // description + only the TITLE/preamble of each attached document —
@@ -704,8 +709,31 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
         </div>
       </div>}
 
+      {/* Review step — a read-back of everything captured before filing. */}
+      {reviewing&&<div style={{marginTop:16,padding:14,background:C.s1,border:`1px solid ${C.cy}55`,borderLeft:`3px solid ${C.cy}`,borderRadius:6}}>
+        <div style={{fontSize:10,fontFamily:M,color:C.cy,letterSpacing:1.5,textTransform:"uppercase",fontWeight:700,marginBottom:8}}>Review &amp; confirm</div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"6px 16px",fontSize:11.5}}>
+          <div><span style={{color:C.t4,fontFamily:M,fontSize:9.5,textTransform:"uppercase",letterSpacing:.8}}>Type</span><div style={{color:C.t1}}>{form.type}</div></div>
+          <div><span style={{color:C.t4,fontFamily:M,fontSize:9.5,textTransform:"uppercase",letterSpacing:.8}}>Requester · Dept</span><div style={{color:C.t1}}>{form.from} · {form.dept}</div></div>
+        </div>
+        {selectedReqType&&fieldValuesToLines(selectedReqType.fields,fieldValues).length>0&&<div style={{marginTop:8}}>
+          <div style={{color:C.t4,fontFamily:M,fontSize:9.5,textTransform:"uppercase",letterSpacing:.8,marginBottom:3}}>Details</div>
+          {fieldValuesToLines(selectedReqType.fields,fieldValues).map((l,i)=><div key={i} style={{fontSize:11,color:C.t2}}>{l}</div>)}
+        </div>}
+        <div style={{marginTop:8}}>
+          <div style={{color:C.t4,fontFamily:M,fontSize:9.5,textTransform:"uppercase",letterSpacing:.8,marginBottom:3}}>Description</div>
+          <div style={{fontSize:11,color:C.t2,lineHeight:1.5,whiteSpace:"pre-wrap",maxHeight:90,overflow:"auto"}}>{form.desc}</div>
+        </div>
+        {docs.length>0&&<div style={{marginTop:6,fontSize:10.5,color:C.t3,fontFamily:M}}>📎 {docs.length} attachment{docs.length===1?"":"s"}</div>}
+      </div>}
+
       <div style={{display:"flex",gap:10,marginTop:16,flexWrap:"wrap"}}>
-        <div {...(canSubmit?pressable(submit,"Submit request"):{"aria-disabled":true,role:"button",tabIndex:0})} style={{padding:"11px 22px",background:canSubmit?C.cy:C.br,color:canSubmit?C.bg:C.t4,fontSize:11,fontFamily:M,letterSpacing:1.8,cursor:canSubmit?"pointer":"not-allowed",textTransform:"uppercase",fontWeight:600}}>{busy?"◎ Filing…":"→ Submit to Triage"}</div>
+        {reviewing
+          ?<>
+            <div {...pressable(submit,"Confirm and file the request")} style={{padding:"11px 22px",background:C.cy,color:C.bg,fontSize:11,fontFamily:M,letterSpacing:1.8,cursor:"pointer",textTransform:"uppercase",fontWeight:600}}>{busy?"◎ Filing…":"✓ Confirm & file"}</div>
+            <div {...pressable(()=>setReviewing(false),"Go back and edit")} style={{padding:"11px 22px",border:`1px solid ${C.br}`,color:C.t2,fontSize:11,fontFamily:M,letterSpacing:1.8,cursor:"pointer",textTransform:"uppercase",fontWeight:600}}>← Edit</div>
+          </>
+          :<div {...(canSubmit?pressable(()=>setReviewing(true),"Review before filing"):{"aria-disabled":true,role:"button",tabIndex:0})} style={{padding:"11px 22px",background:canSubmit?C.cy:C.br,color:canSubmit?C.bg:C.t4,fontSize:11,fontFamily:M,letterSpacing:1.8,cursor:canSubmit?"pointer":"not-allowed",textTransform:"uppercase",fontWeight:600}}>Review request →</div>}
       </div>
       {missingFields.length>0&&<div style={{marginTop:8,fontSize:10,color:C.am,fontFamily:M}}>⚠ Required for {selectedReqType.name}: {missingFields.join(", ")}</div>}
       <div style={{marginTop:14,padding:11,background:C.s1,borderRadius:5,borderLeft:`2px solid ${C.em}`,fontSize:10.5,color:C.t2,fontFamily:M,lineHeight:1.55}}>
