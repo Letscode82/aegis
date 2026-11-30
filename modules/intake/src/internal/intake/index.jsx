@@ -437,6 +437,27 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
   const selectedReqTypeId=selectedReqType?selectedReqType.id:null;
   useEffect(()=>{ setFieldValues({}); },[selectedReqTypeId]);
 
+  // Extract-and-confirm — AI reads the free-text description and pre-fills the
+  // structured fields it can recover; the requester confirms/corrects before
+  // filing. Never overwrites a field the requester already filled.
+  const[autofilling,setAutofilling]=useState(false);
+  const[autofillNote,setAutofillNote]=useState(null);
+  useEffect(()=>{ setAutofillNote(null); },[selectedReqTypeId]);
+  const autofillFields=useCallback(async()=>{
+    if(!selectedReqType||!form.desc.trim())return;
+    setAutofilling(true);setAutofillNote(null);
+    try{
+      const r=await fetch("/api/intake/extract-fields",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:form.desc,requestTypeId:selectedReqType.id})});
+      const d=await r.json().catch(()=>({}));
+      const vals=(d&&d.ok&&d.values)||{};
+      const next={...fieldValues};let filled=0;
+      for(const[k,v] of Object.entries(vals)){const cur=next[k];if((cur===undefined||cur===null||String(cur).trim()==="")&&v){next[k]=v;filled++;}}
+      setFieldValues(next);
+      setAutofillNote(filled>0?`✓ Pre-filled ${filled} field${filled===1?"":"s"} from your description — review & confirm.`:"Nothing new to pull from the description — fill the fields in.");
+    }catch{setAutofillNote("Couldn't auto-fill just now — fill the fields in manually.");}
+    finally{setAutofilling(false);}
+  },[selectedReqType,form.desc,fieldValues]);
+
   const onPickFile=async(e)=>{
     const file=e.target.files&&e.target.files[0];
     e.target.value=""; // allow re-picking the same filename
@@ -627,8 +648,19 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
       </FormField>
 
       {/* W3-3 — the selected type's configured fields render here;
-          answers persist structured AND feed the agent as context. */}
-      {selectedReqType&&<DynamicFields typeName={selectedReqType.name} fields={selectedReqType.fields} values={fieldValues} onChange={(k,v)=>setFieldValues(fv=>({...fv,[k]:v}))}/>}
+          answers persist structured AND feed the agent as context.
+          Extract-and-confirm: AI pre-fills from the description below. */}
+      {selectedReqType&&<div>
+        <div style={{display:"flex",justifyContent:"flex-end",marginBottom:4}}>
+          <button type="button" onClick={autofilling?undefined:autofillFields} disabled={autofilling||!form.desc.trim()}
+            title={form.desc.trim()?"Pre-fill these fields from your description":"Type a description first, then auto-fill"}
+            style={{padding:"4px 10px",background:"transparent",border:`1px solid ${form.desc.trim()?C.tl:C.br}`,color:form.desc.trim()?C.tl:C.t4,borderRadius:3,fontSize:9.5,fontFamily:M,letterSpacing:.5,textTransform:"uppercase",fontWeight:700,cursor:autofilling||!form.desc.trim()?"default":"pointer"}}>
+            {autofilling?"Reading…":"✨ Auto-fill from description"}
+          </button>
+        </div>
+        {autofillNote&&<div style={{fontSize:10,fontFamily:M,color:/^✓/.test(autofillNote)?C.gn:C.t3,marginBottom:4}}>{autofillNote}</div>}
+        <DynamicFields typeName={selectedReqType.name} fields={selectedReqType.fields} values={fieldValues} onChange={(k,v)=>setFieldValues(fv=>({...fv,[k]:v}))}/>
+      </div>}
       <FormField label="Describe your request" required sub="Be specific — regex + Claude triage and agent routing use this">
         <textarea value={form.desc} onChange={e=>setForm({...form,desc:e.target.value})} placeholder="E.g. Mutual NDA for discussions with Acme Corp — 2-year term, Delaware law." rows={5} style={{...inputStyle,resize:"vertical",fontFamily:F,minHeight:100}}/>
       </FormField>
