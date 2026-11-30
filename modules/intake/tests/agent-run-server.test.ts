@@ -31,9 +31,16 @@ vi.mock("../src/internal/agent-decision/server", () => ({ syncAgentDecisionForTi
 // path, so the gate is mocked to "complete" (passes through). The dedicated
 // gate test below drives the incomplete branch.
 const completenessMock = vi.fn();
-vi.mock("../src/internal/completeness/server", () => ({ getTicketCompleteness: completenessMock }));
+const EXTRACTABLE = new Set(["counterpartyName", "dataSubjectName", "matterName", "jurisdiction", "direction", "requestType"]);
+vi.mock("../src/internal/completeness/server", () => ({
+  getTicketCompleteness: completenessMock,
+  extractableMissing: (r: { missing?: Array<{ key: string }> }) =>
+    (r.missing ?? []).filter((f) => EXTRACTABLE.has(f.key)),
+}));
 const openRfiMock = vi.fn();
 vi.mock("../src/internal/rfi/server", () => ({ openCompletenessRfi: openRfiMock }));
+const suffMock = vi.fn();
+vi.mock("../src/internal/info-sufficiency/server", () => ({ assessInfoSufficiency: suffMock }));
 
 const { runAgentForTicketServer } = await import("../src/internal/agents/run-server");
 
@@ -44,8 +51,9 @@ beforeEach(() => {
   logAuditMock.mockReset().mockResolvedValue("audit-1");
   processMock.mockReset();
   syncMock.mockReset().mockResolvedValue({ approved: false, decision: null });
-  completenessMock.mockReset().mockResolvedValue({ complete: true, source: "none", missing: [] });
+  completenessMock.mockReset().mockResolvedValue({ complete: true, source: "none", missing: [], fields: [] });
   openRfiMock.mockReset().mockResolvedValue({ opened: true, rfi: { id: "rfi-1" }, completeness: null });
+  suffMock.mockReset().mockResolvedValue({ sufficient: true, needs: [], source: "ai" });
 });
 
 const TICKET = { id: "REQ-1", from: "Dana", dept: "Sales", type: "NDA Request", priority: "Low", desc: "Mutual NDA with Acme." };
@@ -143,17 +151,40 @@ describe("runAgentForTicketServer()", () => {
     expect(park![0].afterJson.missingFields).toEqual(["counterpartyName"]);
   });
 
-  it("does NOT hard-gate a clarify-catalog (free-text) ticket even if incomplete", async () => {
+  it("does NOT hard-gate a clarify-catalog ticket the AI deems sufficient", async () => {
     completenessMock.mockResolvedValue({
       complete: false,
       source: "clarify-catalog",
       missing: [{ key: "purpose", label: "Purpose", kind: "text", required: true }],
+      fields: [{ key: "purpose", label: "Purpose", kind: "text", required: true }],
     });
+    suffMock.mockResolvedValue({ sufficient: true, needs: [], source: "ai" });
     processMock.mockResolvedValue({ agent: null, recommendation: null });
     const res = await runAgentForTicketServer("org1", TICKET);
     // Not parked — the agent still ran (no-match here), RFI never opened.
     expect(res.parked).toBeUndefined();
     expect(processMock).toHaveBeenCalledTimes(1);
     expect(openRfiMock).not.toHaveBeenCalled();
+  });
+
+  it("PARKS a free-text ticket the AI deems insufficient (AI insufficient-info branch)", async () => {
+    const need = { key: "counterpartyName", label: "Counterparty", kind: "text", required: true };
+    completenessMock.mockResolvedValue({
+      complete: false,
+      source: "clarify-catalog",
+      missing: [need],
+      fields: [need, { key: "purpose", label: "Purpose", kind: "text", required: true }],
+    });
+    suffMock.mockResolvedValue({ sufficient: false, needs: [need], source: "ai" });
+
+    const res = await runAgentForTicketServer("org1", TICKET);
+
+    expect(res.parked).toBe(true);
+    expect(processMock).not.toHaveBeenCalled();
+    // RFI opened for exactly the AI's chosen subset (missing override).
+    expect(openRfiMock).toHaveBeenCalledTimes(1);
+    expect(openRfiMock.mock.calls[0][3].missing).toEqual([need]);
+    const park = logAuditMock.mock.calls.find((c) => c[0].action === "intake.ticket.parked_incomplete");
+    expect(park![0].metadata.gate).toBe("ai-sufficiency");
   });
 });

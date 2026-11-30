@@ -104,6 +104,29 @@ export function evaluateCompleteness(input: {
   };
 }
 
+/**
+ * Field keys the deterministic clarify extractors can recover from prose
+ * (names, jurisdiction, NDA direction, DSAR type). The complement — purpose,
+ * summary, custodians, trigger — is "always asked" and never prose-derivable,
+ * so the DETERMINISTIC gate fallback must never park on those (it would park
+ * every free-text ticket). The AI gate (which can read the prose) is free to
+ * consider them.
+ */
+export const PROSE_EXTRACTABLE_KEYS = new Set<string>([
+  "counterpartyName",
+  "dataSubjectName",
+  "matterName",
+  "jurisdiction",
+  "direction",
+  "requestType",
+]);
+
+/** Missing required fields that ARE prose-extractable — the safe deterministic
+ *  set to ask for when no model is available (never the always-asked fields). */
+export function extractableMissing(result: CompletenessResult): CompletenessField[] {
+  return result.missing.filter((f) => PROSE_EXTRACTABLE_KEYS.has(f.key));
+}
+
 /** A clarify catalog field → the completeness/field shape (always required). */
 function clarifyToCompleteness(f: ClarifyField): CompletenessField {
   return {
