@@ -107,6 +107,10 @@ export function CockpitStepPanel({ ticket, instance, busy, sendBackTo, onSendBac
                 📄 Download .docx
               </a>
             </div>
+          ) : mode === "agent" && ticket?.openRfi ? (
+            <div style={{ fontSize: 11, color: C.am, fontFamily: M, lineHeight: 1.5 }}>
+              ⏸ Parked — the agent asked the requester for a missing detail. It resumes automatically once answered (from “My requests”).
+            </div>
           ) : mode === "agent" ? (
             <div>
               <div style={{ fontSize: 11, color: C.pp, fontFamily: M, display: "flex", alignItems: "center", gap: 7 }}>

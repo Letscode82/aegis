@@ -696,6 +696,17 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
 // Agent recommendation panel — the right-side card attorneys spend most time on
 function AgentRecommendationPanel({ticket,rec,agent,agentRunning,agentElapsed,editing,draftEdit,onDraftEdit,onApprove,onEdit,onReject,onEscalate,onSaveEdit,onCancelEdit}){
   if(!rec){
+    // The stage-one gate PARKED this request: an open information request is
+    // awaiting the requester. Surface that clearly — it is not "running" and it
+    // did not "fail to respond"; it is deliberately waiting on a missing fact.
+    if(ticket?.openRfi){
+      const byAI=ticket.openRfi.askedByType==="AGENT"||ticket.openRfi.askedByType==="SYSTEM";
+      return <Card style={{background:C.cd,borderLeft:`3px solid ${C.am}`}}>
+        <SH icon="⏸" title="PARKED — AWAITING INFO" sub={byAI?"The AI needs one more detail before it can draft":"Awaiting the requester's reply"} c={C.am}/>
+        <div style={{fontSize:11.5,color:C.t1,lineHeight:1.6,marginTop:12,padding:"9px 12px",background:C.amG,border:`1px solid ${C.am}44`,borderRadius:5}}>{ticket.openRfi.question}</div>
+        <div style={{fontSize:10.5,color:C.t3,lineHeight:1.6,marginTop:10}}>The requester answers from <b style={{color:C.t2}}>My requests</b>; the agent then resumes automatically and the draft appears here for your approval. Nothing was sent and the human approval gate is unchanged.</div>
+      </Card>;
+    }
     // The ladder is dispatched and sitting on its AI step — the agent is
     // running its pass server-side right now. Show a live working state that
     // resolves itself (the Cockpit polls until the recommendation lands).
