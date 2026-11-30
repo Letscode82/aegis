@@ -233,11 +233,20 @@ export async function openCompletenessRfi(
   organizationId: string,
   ticketId: string,
   actor: { id: string | null; name: string | null; type: "USER" | "AGENT" | "SYSTEM" },
-  opts: { completeness?: TicketCompleteness | null; question?: string } = {},
+  opts: {
+    completeness?: TicketCompleteness | null;
+    question?: string;
+    /** Explicit fields to request. When provided (e.g. the AI's chosen subset),
+     *  these are asked for instead of the full completeness.missing set. */
+    missing?: CompletenessField[];
+  } = {},
 ): Promise<CompletenessRfiResult> {
   const completeness =
     opts.completeness ?? (await getTicketCompleteness(organizationId, ticketId));
-  if (!completeness || completeness.complete || completeness.missing.length === 0) {
+  const missing = opts.missing ?? completeness?.missing ?? [];
+  // When an explicit `missing` is supplied the caller has already decided to
+  // ask; otherwise fall back to the completeness verdict.
+  if (missing.length === 0 || (!opts.missing && (!completeness || completeness.complete))) {
     return { opened: false, rfi: null, completeness };
   }
 
@@ -250,7 +259,7 @@ export async function openCompletenessRfi(
     return { opened: false, rfi: toDTO(existingOpen), completeness };
   }
 
-  const question = opts.question?.trim() || buildFieldRequestQuestion(completeness.missing);
+  const question = opts.question?.trim() || buildFieldRequestQuestion(missing);
   const created = await prisma.intakeRfi.create({
     data: {
       organizationId,
@@ -260,7 +269,7 @@ export async function openCompletenessRfi(
       askedById: actor.id ?? "system",
       askedByName: actor.name ?? (actor.type === "AGENT" ? "AEGIS Agent" : "AEGIS"),
       askedByType: actor.type,
-      requestedFieldsJson: completeness.missing as never,
+      requestedFieldsJson: missing as never,
     },
   });
 
@@ -274,7 +283,7 @@ export async function openCompletenessRfi(
     afterJson: {
       rfiId: created.id,
       question,
-      missingFields: completeness.missing.map((f) => f.key),
+      missingFields: missing.map((f) => f.key),
       structured: true,
     },
     metadata: { source: "completeness-gate", raisedBy: actor.type },

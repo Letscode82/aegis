@@ -15,6 +15,7 @@
     "./ai-ops/exec-summary": "./src/internal/ai-ops/exec-summary.ts",
     "./process-mining": "./src/internal/process-mining/server.ts",
     "./completeness": "./src/internal/completeness/server.ts",
+    "./info-sufficiency": "./src/internal/info-sufficiency/server.ts",
     "./assignees": "./src/internal/assignees/server.ts",
     "./routing": "./src/internal/routing/server.ts",
     "./teams": "./src/internal/routing/teams.ts",

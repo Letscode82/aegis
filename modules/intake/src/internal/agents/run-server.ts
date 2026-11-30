@@ -35,8 +35,9 @@ import { lookupCounterpartyRelationship } from "../counterparty/server";
 import { screenAgainstSanctions } from "../sanctions/server";
 import { syncAgentDecisionForTicket } from "../agent-decision/server";
 import { resolveEffectiveAgentIdForType } from "../request-types/server";
-import { getTicketCompleteness } from "../completeness/server";
+import { getTicketCompleteness, extractableMissing, type CompletenessField } from "../completeness/server";
 import { openCompletenessRfi } from "../rfi/server";
+import { assessInfoSufficiency } from "../info-sufficiency/server";
 
 /** The recommendation fields this runner reads off the JS agent result. */
 interface AgentRecShape {
@@ -136,23 +137,42 @@ export async function runAgentForTicketServer(
 ): Promise<ServerAgentResult> {
   ensureWiring();
   return als.run({ organizationId }, async () => {
-    // Stage-one completeness gate (hard, AI-asks-directly). Never route an
-    // underspecified request to an agent: evaluate the request type's required
-    // inputs, and if any are missing, open a structured RFI to the requester
-    // for exactly those fields and PARK — the agent does not run until the
-    // requester answers (the answer route re-runs this once it's complete).
-    // Only the configured request-type contract hard-gates. The clarify
-    // catalog fallback stays advisory (its purpose/summary fields are never
-    // prose-extractable, so hard-gating free-text/legacy tickets on them would
-    // park every existing ticket) — the AI insufficient-info branch handles
-    // those cases. Seeded NDA/Contract requests carry a requestTypeId → gated.
+    // Stage-one completeness gate — never route an underspecified request to an
+    // agent. Two layers:
+    //   • request-type contract → HARD gate on the missing required fields
+    //     (deterministic; seeded NDA/Contract requests carry a requestTypeId).
+    //   • free-text / legacy ticket → the AI reads the request and decides if it
+    //     has enough to proceed, naming the specific facts it needs. Degrades to
+    //     the deterministic extractable-missing set when no model is available,
+    //     so a model outage never parks a well-formed ticket (the always-asked
+    //     purpose/summary fields are excluded from the fallback).
+    // Either way, when the request is underspecified we open a structured RFI to
+    // the requester (AGENT actor — "the AI asked") and PARK; the answer route
+    // re-runs this once the request is complete.
     const completeness = await getTicketCompleteness(organizationId, ticket.id);
-    if (completeness && !completeness.complete && completeness.source === "request-type") {
+    let parkNeeds: CompletenessField[] | null = null;
+    let gateKind: "completeness" | "ai-sufficiency" | null = null;
+    if (completeness && completeness.source === "request-type" && !completeness.complete) {
+      parkNeeds = completeness.missing;
+      gateKind = "completeness";
+    } else if (completeness && completeness.source === "clarify-catalog") {
+      const suff = await assessInfoSufficiency({
+        category: ticket.type ?? "",
+        description: ticket.desc ?? "",
+        catalog: completeness.fields,
+        fallbackNeeds: extractableMissing(completeness),
+      });
+      if (!suff.sufficient && suff.needs.length > 0) {
+        parkNeeds = suff.needs;
+        gateKind = "ai-sufficiency";
+      }
+    }
+    if (parkNeeds && parkNeeds.length > 0) {
       const gate = await openCompletenessRfi(
         organizationId,
         ticket.id,
         { id: null, name: "AEGIS Intake Agent", type: "AGENT" },
-        { completeness },
+        { completeness, missing: parkNeeds },
       );
       await logAudit({
         organizationId,
@@ -162,11 +182,11 @@ export async function runAgentForTicketServer(
         resourceType: "IntakeTicket",
         resourceId: ticket.id,
         afterJson: {
-          missingFields: completeness.missing.map((f) => f.key),
+          missingFields: parkNeeds.map((f) => f.key),
           rfiId: gate.rfi?.id ?? null,
           rfiOpened: gate.opened,
         },
-        metadata: { source: "server-agent-runner", gate: "completeness" },
+        metadata: { source: "server-agent-runner", gate: gateKind },
       });
       return {
         agentId: null,
