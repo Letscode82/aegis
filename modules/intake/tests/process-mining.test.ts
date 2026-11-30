@@ -12,6 +12,7 @@ const tickets: PMTicket[] = [
   {
     type: "NDA Request", department: "Sales", status: "CLOSED", terminal: true,
     submittedAt: new Date(iso(0)), agentProcessedAt: new Date(iso(0)),
+    workMinutes: 60, // 1h hands-on of a 9h cycle → 8h wait
     stageTimestamps: [
       { stage: "new", at: iso(0) }, { stage: "triage", at: iso(1) },
       { stage: "assigned", at: iso(2) }, { stage: "review", at: iso(3) },
@@ -21,6 +22,7 @@ const tickets: PMTicket[] = [
   {
     type: "Contract Review", department: "Procurement", status: "CLOSED", terminal: true,
     submittedAt: new Date(iso(0)), agentProcessedAt: new Date(iso(0)),
+    workMinutes: 180, // 3h hands-on of an 11h cycle → 8h wait
     stageTimestamps: [
       { stage: "new", at: iso(0) }, { stage: "triage", at: iso(1) },
       { stage: "assigned", at: iso(2) }, { stage: "review", at: iso(3) },
@@ -75,5 +77,36 @@ describe("summarizeProcessMining", () => {
     expect(e.totalTickets).toBe(0);
     expect(e.cycleTime.medianMs).toBe(0);
     expect(e.bottlenecks).toEqual([]);
+    expect(e.effort.loggedTickets).toBe(0);
+    expect(e.effort.waitRatio).toBe(0);
+  });
+
+  it("splits cycle time into logged work vs queue wait", () => {
+    // Two closed tickets: cycles 9h & 11h (total 20h); work 1h & 3h (total 4h);
+    // wait 8h & 8h (total 16h). The open triage ticket logged nothing → excluded.
+    expect(s.effort.loggedTickets).toBe(2);
+    expect(s.effort.totalWorkMs).toBe(4 * HOUR);
+    expect(s.effort.totalWaitMs).toBe(16 * HOUR);
+    expect(s.effort.totalCycleMs).toBe(20 * HOUR);
+    expect(s.effort.waitRatio).toBeCloseTo(0.8, 3); // 16h of 20h is queue time
+    expect(s.effort.medianWaitMs).toBe(8 * HOUR);
+  });
+
+  it("caps work at cycle so a mis-logged over-count never yields negative wait", () => {
+    const over = summarizeProcessMining([{
+      type: "NDA Request", department: "Sales", status: "CLOSED", terminal: true,
+      submittedAt: new Date(iso(0)), agentProcessedAt: null, workMinutes: 100000,
+      stageTimestamps: [{ stage: "new", at: iso(0) }, { stage: "complete", at: iso(2) }],
+    }], 30, NOW);
+    expect(over.effort.totalWaitMs).toBe(0);
+    expect(over.effort.totalWorkMs).toBe(2 * HOUR); // capped at the 2h cycle
+  });
+
+  it("reports per-type wait ratio", () => {
+    // Contract Review has a single ticket: 3h work of an 11h cycle → 8h wait.
+    const cr = s.byType.find((g) => g.key === "Contract Review")!;
+    expect(cr.medianWorkMs).toBe(3 * HOUR);
+    expect(cr.medianWaitMs).toBe(8 * HOUR);
+    expect(cr.waitRatio).toBeCloseTo(8 / 11, 3);
   });
 });

@@ -36,6 +36,28 @@ function Bar({ name, value, max, right, color = C.cy }) {
     </div>
   );
 }
+function StackedWaitWork({ workMs, waitMs }) {
+  const total = Math.max(1, workMs + waitMs);
+  const workPct = Math.round((workMs / total) * 100);
+  const waitPct = 100 - workPct;
+  return (
+    <div>
+      <div style={{ display: "flex", height: 26, borderRadius: 4, overflow: "hidden", border: `1px solid ${C.br}` }}>
+        <div style={{ width: `${workPct}%`, background: C.gn, display: "flex", alignItems: "center", justifyContent: "center" }} title={`Hands-on work: ${fmtDur(workMs)}`}>
+          {workPct >= 12 && <span style={{ fontSize: 9.5, fontFamily: M, color: C.bg, fontWeight: 700 }}>{workPct}%</span>}
+        </div>
+        <div style={{ width: `${waitPct}%`, background: C.rd, display: "flex", alignItems: "center", justifyContent: "center" }} title={`Queue / wait: ${fmtDur(waitMs)}`}>
+          {waitPct >= 12 && <span style={{ fontSize: 9.5, fontFamily: M, color: C.bg, fontWeight: 700 }}>{waitPct}%</span>}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 10, fontFamily: M, color: C.t3 }}>
+        <span><span style={{ display: "inline-block", width: 8, height: 8, background: C.gn, borderRadius: 2, marginRight: 5 }} />Hands-on work · {fmtDur(workMs)}</span>
+        <span><span style={{ display: "inline-block", width: 8, height: 8, background: C.rd, borderRadius: 2, marginRight: 5 }} />Queue / waiting · {fmtDur(waitMs)}</span>
+      </div>
+    </div>
+  );
+}
+
 function Panel({ title, hint, children }) {
   return (
     <div style={{ background: C.cd, border: `1px solid ${C.br}`, borderRadius: 10, padding: 14, flex: "1 1 320px", minWidth: 300 }}>
@@ -90,6 +112,9 @@ export function OperationsTab() {
             <Tile k="Median cycle time" v={fmtDur(d.cycleTime.medianMs)} sub={`p90 ${fmtDur(d.cycleTime.p90Ms)}`} color={C.cy} />
             <Tile k="Slowest stage" v={d.bottlenecks[0] ? label(d.bottlenecks[0].stage) : "—"} sub={d.bottlenecks[0] ? `${fmtDur(d.bottlenecks[0].totalMs)} total` : ""} color={C.am} />
             <Tile k="AI-triaged" v={`${Math.round((d.deflection.rate || 0) * 100)}%`} sub={`${d.deflection.aiTriaged} of ${d.deflection.total}`} color={C.gn} />
+            {d.effort && d.effort.loggedTickets > 0 && (
+              <Tile k="Time in queue" v={`${Math.round(d.effort.waitRatio * 100)}%`} sub={`of cycle · ${d.effort.loggedTickets} w/ logged effort`} color={C.rd} />
+            )}
           </div>
 
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
@@ -108,6 +133,22 @@ export function OperationsTab() {
             </Panel>
           </div>
 
+          {d.effort && d.effort.loggedTickets > 0 && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+              <Panel title="Where the time goes — wait vs work" hint={`Ticket-level, across ${d.effort.loggedTickets} request${d.effort.loggedTickets === 1 ? "" : "s"} with logged effort`}>
+                <StackedWaitWork workMs={d.effort.totalWorkMs} waitMs={d.effort.totalWaitMs} />
+                <div style={{ marginTop: 10, fontSize: 10.5, fontFamily: M, color: C.t3 }}>
+                  Median per request: {fmtDur(d.effort.medianWorkMs)} hands-on · {fmtDur(d.effort.medianWaitMs)} waiting
+                </div>
+              </Panel>
+              <Panel title="Wait ratio by request type" hint="Share of cycle spent in queue — target the worst">
+                {d.byType.filter((g) => g.medianWorkMs > 0 || g.waitRatio > 0).length === 0
+                  ? <div style={{ fontSize: 11, color: C.t4 }}>No logged effort yet.</div>
+                  : d.byType.map((g) => <Bar key={g.key} name={g.key} value={Math.round(g.waitRatio * 100)} max={100} right={`${Math.round(g.waitRatio * 100)}% queue`} color={C.rd} />)}
+              </Panel>
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
             <Panel title="By request type" hint="Median cycle time">
               {d.byType.length === 0 ? <div style={{ fontSize: 11, color: C.t4 }}>No data.</div> :
@@ -120,7 +161,7 @@ export function OperationsTab() {
           </div>
 
           <div style={{ marginTop: 12, fontSize: 9.5, fontFamily: M, color: C.t4, lineHeight: 1.5 }}>
-            Dwell time is mostly time-in-queue, not time-in-hand — read it as a process signal for coaching, not an individual performance score. Normalize by volume and complexity before acting.
+            Dwell time is mostly time-in-queue, not time-in-hand — read it as a process signal for coaching, not an individual performance score. Normalize by volume and complexity before acting. The wait-vs-work split is ticket-level and covers only requests with logged effort, so it reads the shape of the delay, not a timesheet.
           </div>
         </>
       )}
