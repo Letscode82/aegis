@@ -164,16 +164,21 @@ async function seedOrgAndAdmin() {
   // Each match converges on the same row by `id`; the update then
   // rewrites name + email to the current env values, so re-running
   // with new env vars is fully idempotent and migrates in place.
-  const existingAdmin = await prisma.user.findFirst({
-    where: {
-      organizationId: org.id,
-      OR: [
-        { name: DEMO_USER_NAME },
-        { name: LEGACY_DEMO_USER_NAME },
-        { email: DEMO_USER_EMAIL },
-      ],
-    },
-  });
+  // Prefer the row that already holds the target email (the canonical identity —
+  // e.g. an Auth0 first-login user); only then fall back to the legacy
+  // name-matched demo row. Looking the email up FIRST avoids a unique-collision
+  // on (organizationId, email) when both a name-matched legacy row and a
+  // separate email-matched row exist — we adopt the email row in place.
+  const existingAdmin =
+    (await prisma.user.findFirst({
+      where: { organizationId: org.id, email: DEMO_USER_EMAIL },
+    })) ??
+    (await prisma.user.findFirst({
+      where: {
+        organizationId: org.id,
+        OR: [{ name: DEMO_USER_NAME }, { name: LEGACY_DEMO_USER_NAME }],
+      },
+    }));
   const user = existingAdmin
     ? await prisma.user.update({
         where: { id: existingAdmin.id },
