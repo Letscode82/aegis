@@ -20,6 +20,7 @@ import {
   statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
   portfolioStats, hearingCalendar, disclosureRadar, counselScorecard,
   contingentLiability, PROVISION_LABEL,
+  COURT_SOURCES, runCourtSync, IP_ENFORCEMENT, ipEnforcementStats,
 } from "../data/litigation-india.js";
 
 const MATERIALITY_COL = { material: C.rd, watch: C.am, immaterial: C.t4 };
@@ -52,6 +53,14 @@ function Countdown({ iso, basis }) {
 // ── Portfolio & Hearings ─────────────────────────────────────────────
 function PortfolioTab({ matters }) {
   const [forum, setForum] = useState("ALL");
+  const [sync, setSync] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  async function doSync() {
+    setSyncing(true);
+    await new Promise((r) => setTimeout(r, 650)); // the feel of a network sync
+    setSync(runCourtSync(matters));
+    setSyncing(false);
+  }
   const cal = useMemo(() => hearingCalendar(matters), [matters]);
   const atRisk = matters.filter((m) => { const d = daysUntil(m.limitationDate); return d != null && d <= 7; });
   const forums = ["ALL", ...Array.from(new Set(matters.map((m) => m.forumType)))];
@@ -59,6 +68,7 @@ function PortfolioTab({ matters }) {
 
   return (
     <div>
+      <CourtSyncBar sync={sync} syncing={syncing} onSync={doSync} />
       {atRisk.length > 0 && (
         <div style={{ background: `${C.rd}12`, border: `1px solid ${C.rd}55`, borderRadius: 10, padding: "12px 16px", marginBottom: 18 }}>
           <div style={{ fontFamily: M, fontSize: 11, letterSpacing: .8, color: C.rd, textTransform: "uppercase", fontWeight: 700, marginBottom: 8 }}>⚠ Limitation / filing deadlines at risk ({atRisk.length})</div>
@@ -490,10 +500,113 @@ function LogNoticeModal({ onClose, onCreate }) {
   );
 }
 
+// ── Court-data sync bar (portfolio) ──────────────────────────────────
+function CourtSyncBar({ sync, syncing, onSync }) {
+  return (
+    <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "12px 14px", marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
+          <span style={{ fontFamily: M, fontSize: 10.5, letterSpacing: .6, color: C.t3, textTransform: "uppercase" }}>Court-data feeds</span>
+          {COURT_SOURCES.map((src) => (
+            <span key={src.id} title={src.coverage} style={{ fontSize: 10, fontFamily: M, padding: "2px 7px", borderRadius: 5, border: `1px solid ${(src.status === "connected" ? C.gn : C.am)}55`, color: src.status === "connected" ? C.gn : C.am, background: `${(src.status === "connected" ? C.gn : C.am)}10` }}>
+              {src.status === "connected" ? "●" : "○"} {src.label}
+            </span>
+          ))}
+        </div>
+        <button onClick={onSync} disabled={syncing} style={{ padding: "7px 14px", background: syncing ? C.s2 : C.tl, color: syncing ? C.t3 : C.bg, border: "none", borderRadius: 7, fontFamily: F, fontSize: 12, fontWeight: 600, cursor: syncing ? "default" : "pointer", whiteSpace: "nowrap" }}>{syncing ? "Syncing…" : "⟳ Sync cause lists"}</button>
+      </div>
+      {sync && (
+        <div style={{ marginTop: 10, borderTop: `1px solid ${C.br}`, paddingTop: 10 }}>
+          <div style={{ fontSize: 11.5, color: C.gn, fontFamily: M }}>✓ Synced {sync.sourcesPolled} feeds · {sync.updatedDates.length} hearing date(s) updated · {sync.newOrders.length} new order(s) pulled</div>
+          {sync.newOrders.length > 0 && (
+            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 5 }}>
+              {sync.newOrders.map((o) => (
+                <div key={o.id} style={{ fontSize: 11.5, color: C.t2 }}>
+                  <span style={{ fontFamily: M, color: C.cy }}>{o.kind}</span> · {o.forum} — {o.summary}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── IP Enforcement & brand protection ────────────────────────────────
+const IP_STATUS_COL = { Removed: C.gn, "In progress": C.am, Escalated: C.rd, "Counter-noticed": C.am, Executed: C.gn, Scheduled: C.cy, "Order obtained": C.gn, "Interim granted": C.gn, Drafting: C.am };
+function IPEnforcementTab() {
+  const s = ipEnforcementStats();
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+        <Tile label="Enforcement actions" val={s.actions} col={C.bl} />
+        <Tile label="Takedowns removed" val={`${s.takedownsRemoved}/${s.takedownsTotal}`} col={C.gn} />
+        <Tile label="Open takedowns" val={s.takedownsOpen} col={s.takedownsOpen ? C.am : C.gn} />
+        <Tile label="Avg removal" val={s.avgTurnaroundDays != null ? `${s.avgTurnaroundDays}d` : "—"} col={C.cy} />
+        <Tile label="Raids" val={s.raids} col={C.pp} />
+      </div>
+      <div style={{ fontSize: 12, color: C.t3, marginBottom: 16, maxWidth: "82ch" }}>
+        Rapid brand protection: <b style={{ color: C.t2 }}>John Doe / dynamic injunctions</b>, <b style={{ color: C.t2 }}>e-commerce takedowns</b> of counterfeit listings, <b style={{ color: C.t2 }}>social-media defamation</b> removals (IT Rules 2021), and <b style={{ color: C.t2 }}>raid tracking</b> under court-appointed commissioners.
+      </div>
+
+      <SectionTitle>Injunctions &amp; John Doe orders</SectionTitle>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+        {IP_ENFORCEMENT.actions.map((a) => (
+          <div key={a.id} style={{ background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${IP_STATUS_COL[a.status] || C.t3}`, borderRadius: 8, padding: "11px 14px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ minWidth: 260, flex: 1 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Chip col={C.pp}>{a.kind}</Chip><Chip col={C.tl}>{a.brand}</Chip>
+                  <span style={{ fontSize: 11, color: C.t3, fontFamily: M }}>{a.forum}</span>
+                </div>
+                <div style={{ fontSize: 12.5, color: C.t2, marginTop: 6 }}>{a.note}</div>
+              </div>
+              <Chip col={IP_STATUS_COL[a.status] || C.t3}>{a.status}</Chip>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <SectionTitle>Digital takedowns</SectionTitle>
+      <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "auto", marginBottom: 20 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 640 }}>
+          <thead><tr style={{ textAlign: "left", color: C.t3, fontFamily: M, fontSize: 9.5, letterSpacing: .5, textTransform: "uppercase", background: C.bg }}>
+            <th style={th}>Platform</th><th style={th}>Target</th><th style={th}>Basis</th><th style={th}>Status</th>
+          </tr></thead>
+          <tbody>
+            {IP_ENFORCEMENT.takedowns.map((t) => (
+              <tr key={t.id} style={{ borderTop: `1px solid ${C.br}` }}>
+                <td style={{ ...td, color: C.t1, fontWeight: 500 }}>{t.platform}</td>
+                <td style={{ ...td, color: C.t2 }}>{t.target}</td>
+                <td style={{ ...td, color: C.t3, fontSize: 11, fontFamily: M }}>{t.basis}</td>
+                <td style={td}><Chip col={IP_STATUS_COL[t.status] || C.t3}>{t.status}</Chip></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <SectionTitle>Raids &amp; seizures</SectionTitle>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {IP_ENFORCEMENT.raids.map((r) => (
+          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 12, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 8, padding: "10px 14px", flexWrap: "wrap" }}>
+            <Chip col={IP_STATUS_COL[r.status] || C.t3}>{r.status}</Chip>
+            <span style={{ fontSize: 12.5, color: C.t1, fontWeight: 500 }}>{r.location}</span>
+            <span style={{ fontSize: 11.5, color: C.t3 }}>{r.note}</span>
+            {r.seized !== "—" && <Chip col={C.am}>seized {r.seized}</Chip>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── shell ────────────────────────────────────────────────────────────
 const TABS = [
   { id: "portfolio", label: "Portfolio & Hearings" },
   { id: "notices", label: "Inbound Notices" },
+  { id: "ip", label: "IP Enforcement" },
   { id: "audit", label: "Audit · Contingent Liability" },
   { id: "dashboard", label: "GC Dashboard & SEBI Radar" },
 ];
@@ -535,6 +648,7 @@ export function LitigationCommandCenter() {
 
       {tab === "portfolio" && <PortfolioTab matters={matters} />}
       {tab === "notices" && <NoticesTab notices={notices} onLog={() => setShowLog(true)} />}
+      {tab === "ip" && <IPEnforcementTab />}
       {tab === "audit" && <ContingentLiabilityTab matters={matters} />}
       {tab === "dashboard" && <DashboardTab matters={matters} />}
 
