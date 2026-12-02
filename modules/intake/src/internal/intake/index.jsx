@@ -1935,6 +1935,45 @@ function InboxTab({store,sel,setSel}){
 // grid that used to live here. What stays: the request header, the
 // ladder + assignment controls (the dispatch decision), and the audit
 // trail (timeline + SLA custody).
+// ── Deliverable block (request detail) ──────────────────────────────
+// Once a ladder's sign-offs are done, opening the request surfaces the
+// finished document right here — a preview plus client-ready and full
+// (annotated) Word downloads. Mirrors the Cockpit download affordance so
+// the deliverable is reachable from the request view, not only mid-triage.
+function DeliverableBlock({req}){
+  const rec=req.agentRecommendation;
+  const draft=(rec&&rec.draftedResponse||"").trim();
+  if(!draft) return null;
+  const signedOff=req.status==="Completed"||req.status==="Auto-Completed";
+  const edited=!!(rec&&rec.edited);
+  const preview=draft.length>1600?draft.slice(0,1600)+"…":draft;
+  const title=draft.split(/\r?\n/).map(s=>s.trim()).find(Boolean)||req.type;
+  const base=`/api/intake/tickets/${encodeURIComponent(req.id)}/deliverable`;
+  const linkStyle=(primary)=>({padding:"8px 14px",border:`1px solid ${primary?C.tl:C.br}`,color:primary?C.tl:C.t2,background:primary?C.tl+"14":"transparent",borderRadius:3,fontSize:10,fontFamily:M,letterSpacing:1.2,textTransform:"uppercase",fontWeight:700,textDecoration:"none",display:"inline-flex",alignItems:"center",gap:6,whiteSpace:"nowrap"});
+  return <div style={{background:C.cd,border:`1px solid ${C.br}`,borderLeft:`3px solid ${signedOff?C.gn:C.tl}`,padding:16,marginBottom:14}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:10}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <span style={{fontSize:11,fontWeight:600,color:signedOff?C.gn:C.tl,letterSpacing:1.2,fontFamily:M,textTransform:"uppercase"}}>📄 Deliverable</span>
+        <Pill t={signedOff?"✓ SIGNED OFF · READY TO SHARE":"DRAFT · PENDING SIGN-OFF"} c={signedOff?C.gn:C.am}/>
+        {edited&&<Pill t="EDITED AT SIGN-OFF" c={C.pp}/>}
+      </div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+        <a href={`${base}?variant=client`} target="_blank" rel="noopener noreferrer" style={linkStyle(true)}>⬇ Client-ready .docx</a>
+        <a href={base} target="_blank" rel="noopener noreferrer" style={linkStyle(false)}>⬇ Full (annotated)</a>
+      </div>
+    </div>
+    <div style={{fontSize:11,color:C.t3,fontFamily:M,marginBottom:8}}>
+      {signedOff
+        ?"All ladder sign-offs complete. The client-ready file contains only the finished instrument — no internal AI reasoning, concerns, or DRAFT banner."
+        :"This is the current draft. The client-ready file strips internal sections; sign-off and edits happen in the Triage Cockpit (✎ Edit & sign off)."}
+    </div>
+    <div style={{maxHeight:260,overflow:"auto",background:C.s1,border:`1px solid ${C.br}`,borderRadius:4,padding:"12px 16px"}}>
+      <div style={{fontFamily:SR,fontSize:12.5,lineHeight:1.65,color:C.t1,whiteSpace:"pre-wrap"}}>{preview}</div>
+    </div>
+    <div style={{fontSize:9.5,color:C.t4,fontFamily:M,marginTop:6}}>Preview of “{title.slice(0,70)}{title.length>70?"…":""}” · downloads render the full document</div>
+  </div>;
+}
+
 function IntakeDetail({req,store,onBack}){
   const toast=useToast();
   const[showAssign,setShowAssign]=useState(false);
@@ -1980,6 +2019,9 @@ function IntakeDetail({req,store,onBack}){
         </div>
       </div>
     </div>
+
+    {/* Deliverable — the finished document, surfaced once a draft exists / sign-offs are done */}
+    <DeliverableBlock req={req}/>
 
     {/* Dispatch gate — the request needs direction before it reaches the Cockpit */}
     <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 14px",marginBottom:14,borderRadius:5,background:dispatched?C.gnG:C.amG,border:`1px solid ${dispatched?C.gn:C.am}55`,borderLeft:`3px solid ${dispatched?C.gn:C.am}`}}>
