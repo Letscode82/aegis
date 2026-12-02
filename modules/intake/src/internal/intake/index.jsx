@@ -33,6 +33,7 @@ import { MyRequestsTab } from "./my-requests";
 import { PoolOpsTab } from "./pool-ops";
 import { OperationsTab } from "./operations-tab.jsx";
 import { DynamicFields, missingRequiredFields, fieldValuesToLines, RequestFieldValues } from "./request-fields";
+import { SignoffWorkspace } from "./signoff-workspace";
 import { upload as blobUpload } from "@vercel/blob/client";
 import { TicketTimelinePanel } from "./timeline-panel";
 import { SlaLegsPanel } from "./sla-legs-panel";
@@ -754,7 +755,7 @@ function LegacyFormInner({store,initialType,initialDesc,goToInbox,goToMyRequests
 // decide in seconds, move on. All shortcuts mirror Gmail/Linear conventions.
 
 // Agent recommendation panel — the right-side card attorneys spend most time on
-function AgentRecommendationPanel({ticket,rec,agent,agentRunning,agentElapsed,editing,draftEdit,onDraftEdit,onApprove,onEdit,onReject,onEscalate,onSaveEdit,onCancelEdit}){
+function AgentRecommendationPanel({ticket,rec,agent,agentRunning,agentElapsed,editing,draftEdit,onDraftEdit,onApprove,onEdit,onReject,onEscalate,onSaveEdit,onCancelEdit,onOpenWorkspace}){
   if(!rec){
     // The stage-one gate PARKED this request: an open information request is
     // awaiting the requester. Surface that clearly — it is not "running" and it
@@ -902,6 +903,7 @@ function AgentRecommendationPanel({ticket,rec,agent,agentRunning,agentElapsed,ed
       {action==="flag-for-review"&&<div {...pressable(onApprove,"Approve as-is")} style={{padding:"9px 14px",background:C.am,color:C.bg,fontSize:10,fontFamily:M,letterSpacing:1.5,cursor:"pointer",textTransform:"uppercase",fontWeight:700,display:"flex",alignItems:"center",gap:7}}><Kbd k="a" active/> Approve as-is</div>}
       {action==="escalate"&&<div onClick={onEscalate} style={{padding:"9px 14px",background:C.rd,color:C.bone,fontSize:10,fontFamily:M,letterSpacing:1.5,cursor:"pointer",textTransform:"uppercase",fontWeight:700,display:"flex",alignItems:"center",gap:7}}><Kbd k="a" active/> Escalate</div>}
       {rec.draftedResponse&&<div onClick={onEdit} style={{padding:"9px 14px",border:`1px solid ${C.cy}`,color:C.cy,fontSize:10,fontFamily:M,letterSpacing:1.5,cursor:"pointer",textTransform:"uppercase",fontWeight:600,display:"flex",alignItems:"center",gap:7}}><Kbd k="e"/> Edit Draft</div>}
+      {rec.draftedResponse&&onOpenWorkspace&&<div onClick={onOpenWorkspace} title="Open the document to edit, fill placeholders, and export a client-ready Word file" style={{padding:"9px 14px",border:`1px solid ${C.tl}`,color:C.tl,fontSize:10,fontFamily:M,letterSpacing:1.5,cursor:"pointer",textTransform:"uppercase",fontWeight:600,display:"flex",alignItems:"center",gap:7}}>✎ Edit &amp; sign off</div>}
       <div onClick={onReject} style={{padding:"9px 14px",border:`1px solid ${C.rd}`,color:C.rd,fontSize:10,fontFamily:M,letterSpacing:1.5,cursor:"pointer",textTransform:"uppercase",fontWeight:600,display:"flex",alignItems:"center",gap:7}}><Kbd k="x"/> Reject</div>
       {/* Word deliverable — the agent's work packaged as a .docx to
           download and (after approval) share with the client. */}
@@ -1198,6 +1200,7 @@ function CockpitTab({store,cockpit}){
   const[pos,setPos]=useState(0);
   const[editing,setEditing]=useState(false);
   const[draftEdit,setDraftEdit]=useState("");
+  const[workspaceOpen,setWorkspaceOpen]=useState(false);
   const[showCheatsheet,setShowCheatsheet]=useState(false);
   // Program #7 — Focus mode (UX review U1+U2): collapse the secondary
   // panels to on-demand drill-ins so the request + the agent's
@@ -1560,7 +1563,11 @@ function CockpitTab({store,cockpit}){
           onEscalate={approve} /* escalate also records as triaged */
           onSaveEdit={saveEdit}
           onCancelEdit={cancelEdit}
+          onOpenWorkspace={()=>setWorkspaceOpen(true)}
         />
+        {workspaceOpen&&current?.agentRecommendation?.draftedResponse&&(
+          <SignoffWorkspace ticket={current} store={store} onClose={()=>setWorkspaceOpen(false)} onSaved={()=>{}}/>
+        )}
         {compact?(
           <details style={{background:C.s1,border:`1px solid ${C.br}`,borderRadius:4,padding:"8px 12px"}}>
             <summary style={{fontSize:10,fontFamily:M,color:C.t2,letterSpacing:1,textTransform:"uppercase",cursor:"pointer"}}>▸ More context — similar matters · work · parties · capacity</summary>
