@@ -1,0 +1,435 @@
+/**
+ * Litigation & Notices — GC Command Center (India).
+ *
+ * One pane for the three things a listed-company GC must never miss:
+ *   • Portfolio & hearings — every live matter, next date, limitation-at-risk.
+ *   • Inbound notices — statutory reply-by countdown + mandatory dual routing
+ *     (internal owner AND external counsel) + escalation.
+ *   • GC dashboard — exposure by forum/BU, outside-counsel scorecard, and the
+ *     SEBI LODR Reg 30 disclosure radar (materiality + related-matter
+ *     aggregation).
+ *
+ * Renders from the build-time India demo dataset (litigation-india.js) so the
+ * surface is live on onelegal.si with no DB dependency. Persistence is the
+ * documented follow-on; the data shapes here are the contract.
+ */
+import { useState, useMemo } from "react";
+import { C, F, M, SR } from "@aegis/ui";
+import {
+  LITIGATION_MATTERS, INBOUND_NOTICES, STATUTORY_WINDOWS,
+  statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
+  portfolioStats, hearingCalendar, disclosureRadar, counselScorecard,
+} from "../data/litigation-india.js";
+
+const MATERIALITY_COL = { material: C.rd, watch: C.am, immaterial: C.t4 };
+
+function Tile({ label, val, sub, col }) {
+  return (
+    <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "14px 16px", minWidth: 150, flex: "1 1 150px" }}>
+      <div style={{ fontSize: 26, fontWeight: 700, fontFamily: SR, color: col || C.t1, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{val}</div>
+      <div style={{ fontSize: 10.5, fontFamily: M, color: C.t3, letterSpacing: .5, textTransform: "uppercase", marginTop: 4 }}>{label}</div>
+      {sub && <div style={{ fontSize: 11, color: C.t4, marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+}
+
+function Chip({ children, col }) {
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 20, fontSize: 10.5, fontFamily: M, color: col || C.t2, border: `1px solid ${(col || C.t3)}55`, background: `${(col || C.t3)}14`, whiteSpace: "nowrap" }}>{children}</span>;
+}
+
+function Countdown({ iso, basis }) {
+  const d = daysUntil(iso);
+  const u = urgency(d, C);
+  return (
+    <span title={basis || ""} style={{ whiteSpace: "nowrap" }}>
+      <span style={{ fontFamily: SR, fontWeight: 700, fontSize: 15, color: u.col }}>{d < 0 ? `${Math.abs(d)}d` : `${d}d`}</span>
+      <span style={{ fontSize: 10.5, fontFamily: M, color: u.col, marginLeft: 5 }}>{d < 0 ? "OVERDUE" : "left"}</span>
+    </span>
+  );
+}
+
+// ── Portfolio & Hearings ─────────────────────────────────────────────
+function PortfolioTab({ matters }) {
+  const [forum, setForum] = useState("ALL");
+  const cal = useMemo(() => hearingCalendar(matters), [matters]);
+  const atRisk = matters.filter((m) => { const d = daysUntil(m.limitationDate); return d != null && d <= 7; });
+  const forums = ["ALL", ...Array.from(new Set(matters.map((m) => m.forumType)))];
+  const rows = forum === "ALL" ? matters : matters.filter((m) => m.forumType === forum);
+
+  return (
+    <div>
+      {atRisk.length > 0 && (
+        <div style={{ background: `${C.rd}12`, border: `1px solid ${C.rd}55`, borderRadius: 10, padding: "12px 16px", marginBottom: 18 }}>
+          <div style={{ fontFamily: M, fontSize: 11, letterSpacing: .8, color: C.rd, textTransform: "uppercase", fontWeight: 700, marginBottom: 8 }}>⚠ Limitation / filing deadlines at risk ({atRisk.length})</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {atRisk.map((m) => (
+              <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <Countdown iso={m.limitationDate} basis={m.limitationNote} />
+                <span style={{ fontSize: 12.5, color: C.t1 }}>{m.title}</span>
+                <span style={{ fontSize: 11, color: C.t3, fontFamily: M }}>· {m.limitationNote}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 18 }}>
+        <section>
+          <SectionTitle>Hearing calendar · next dates</SectionTitle>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+            {cal.slice(0, 6).map((m) => {
+              const u = urgency(m.days, C);
+              return (
+                <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 14, background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${u.col}`, borderRadius: 8, padding: "10px 14px" }}>
+                  <div style={{ textAlign: "center", minWidth: 58 }}>
+                    <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 700, color: u.col, lineHeight: 1 }}>{m.days}d</div>
+                    <div style={{ fontSize: 9.5, fontFamily: M, color: C.t4 }}>{fmtDate(m.nextHearing).replace(/,.*/, "")}</div>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, color: C.t1, fontWeight: 500 }}>{m.title}</div>
+                    <div style={{ fontSize: 11, color: C.t3, fontFamily: M, marginTop: 2 }}>{m.forum} · {m.stage} · {m.ownerName}</div>
+                  </div>
+                  <Chip col={C.tl}>{m.firmName}</Chip>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+        <SectionTitle noMargin>Matter portfolio · {rows.length}</SectionTitle>
+        <select value={forum} onChange={(e) => setForum(e.target.value)} style={selStyle}>
+          {forums.map((f) => <option key={f} value={f}>{f === "ALL" ? "All forums" : f}</option>)}
+        </select>
+      </div>
+      <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 860 }}>
+          <thead>
+            <tr style={{ textAlign: "left", color: C.t3, fontFamily: M, fontSize: 9.5, letterSpacing: .5, textTransform: "uppercase", background: C.bg }}>
+              <th style={th}>CNR / Matter</th><th style={th}>Forum</th><th style={th}>Next date</th>
+              <th style={th}>Limitation</th><th style={th}>Exposure</th><th style={th}>Owner · Firm</th><th style={th}>Mat.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((m) => {
+              const hd = urgency(daysUntil(m.nextHearing), C);
+              return (
+                <tr key={m.id} style={{ borderTop: `1px solid ${C.br}` }}>
+                  <td style={{ ...td, maxWidth: 320 }}>
+                    <div style={{ color: C.t1, fontWeight: 500 }}>{m.title}</div>
+                    <div style={{ fontSize: 10.5, color: C.t4, fontFamily: M, marginTop: 2 }}>{m.cnr} · {m.matterType} · {m.stage}</div>
+                  </td>
+                  <td style={{ ...td, color: C.t2, fontFamily: M, fontSize: 11 }}>{m.forum}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}><span style={{ color: hd.col, fontWeight: 600 }}>{fmtDate(m.nextHearing)}</span><div style={{ fontSize: 10, color: hd.col, fontFamily: M }}>{hd.label}</div></td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{m.limitationDate ? <Countdown iso={m.limitationDate} basis={m.limitationNote} /> : <span style={{ color: C.t4 }}>—</span>}</td>
+                  <td style={{ ...td, fontFamily: SR, color: C.t1, whiteSpace: "nowrap" }}>{fmtINR(m.exposureINR)}</td>
+                  <td style={{ ...td, color: C.t2, fontSize: 11 }}>{m.ownerName}<div style={{ color: C.t4, fontFamily: M, fontSize: 10 }}>{m.firmName}</div></td>
+                  <td style={td}><Chip col={MATERIALITY_COL[m.materiality]}>{m.materiality}</Chip></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ── Inbound Notices ──────────────────────────────────────────────────
+function NoticesTab({ notices, onLog }) {
+  const enriched = useMemo(() => notices.map((n) => ({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
+    .sort((a, b) => a.days - b.days), [notices]);
+  const overdue = enriched.filter((n) => n.days < 0).length;
+  const due7 = enriched.filter((n) => n.days >= 0 && n.days <= 7).length;
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Tile label="Overdue" val={overdue} col={C.rd} />
+          <Tile label="Due ≤ 7d" val={due7} col={C.am} />
+          <Tile label="Tracked" val={enriched.length} col={C.bl} />
+          <Tile label="Escalated" val={enriched.filter((n) => n.escalated).length} col={C.pp} />
+        </div>
+        <button onClick={onLog} style={primaryBtn}>+ Log inbound notice</button>
+      </div>
+
+      <div style={{ fontSize: 12, color: C.t3, marginBottom: 14, maxWidth: "80ch" }}>
+        Every inbound notice carries a <b style={{ color: C.t2 }}>statutory reply-by clock</b> and is <b style={{ color: C.t2 }}>dual-routed</b> to the internal business owner <i>and</i> external counsel — no single-inbox failure. The countdown is computed from the notice type's named Indian statute.
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {enriched.map((n) => {
+          const w = statutoryWindow(n.type);
+          const u = urgency(n.days, C);
+          return (
+            <div key={n.id} style={{ background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${u.col}`, borderRadius: 10, padding: "14px 16px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+                <div style={{ flex: 1, minWidth: 260 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
+                    <Chip col={C.tl}>{w.label}</Chip>
+                    <span style={{ fontSize: 10.5, fontFamily: M, color: C.t4 }}>{n.ref}</span>
+                    {n.escalated && <Chip col={C.pp}>⚠ escalated</Chip>}
+                    {n.promotedMatterId && <Chip col={C.em}>→ matter opened</Chip>}
+                  </div>
+                  <div style={{ fontSize: 13.5, color: C.t1, fontWeight: 500 }}>{n.subject}</div>
+                  <div style={{ fontSize: 11.5, color: C.t3, fontFamily: M, marginTop: 3 }}>From {n.issuer} · {n.forum} · received {fmtDate(n.receivedDate)}</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                    <Chip col={C.bl}>⬤ internal: {n.internalOwner}</Chip>
+                    <Chip col={n.externalCounsel.includes("Pending") ? C.am : C.cy}>⚖ counsel: {n.externalCounsel}</Chip>
+                    {n.exposureINR > 0 && <Chip col={C.t2}>exposure {fmtINR(n.exposureINR)}</Chip>}
+                    <Chip col={C.t3}>{n.affectedEntity}</Chip>
+                  </div>
+                </div>
+                <div style={{ textAlign: "right", minWidth: 150 }}>
+                  <div style={{ fontSize: 9.5, fontFamily: M, color: C.t4, textTransform: "uppercase", letterSpacing: .8 }}>Reply by</div>
+                  <div style={{ fontSize: 13, color: u.col, fontWeight: 600 }}>{fmtDate(n.replyBy)}</div>
+                  <div style={{ marginTop: 4 }}><Countdown iso={n.replyBy} basis={w.basis} /></div>
+                  <div style={{ fontSize: 10, color: C.t4, fontFamily: M, marginTop: 6, maxWidth: 190 }}>{w.basis}</div>
+                  <div style={{ fontSize: 10.5, color: C.t3, marginTop: 6 }}>stage: {n.stage}</div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── GC Dashboard & SEBI Radar ────────────────────────────────────────
+function DashboardTab({ matters }) {
+  const stats = useMemo(() => portfolioStats(matters, INBOUND_NOTICES), [matters]);
+  const radar = useMemo(() => disclosureRadar(matters), [matters]);
+  const scorecard = useMemo(() => counselScorecard(matters), [matters]);
+
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 18 }}>
+      {/* SEBI disclosure radar */}
+      <section style={{ gridColumn: "1 / -1" }}>
+        <SectionTitle>SEBI LODR Reg 30 · disclosure radar</SectionTitle>
+        <div style={{ background: radar.triggered ? `${C.rd}10` : `${C.gn}10`, border: `1px solid ${radar.triggered ? C.rd : C.gn}55`, borderRadius: 10, padding: "14px 16px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: radar.triggered ? 12 : 0, flexWrap: "wrap" }}>
+            <span style={{ fontFamily: SR, fontSize: 16, fontWeight: 700, color: radar.triggered ? C.rd : C.gn }}>
+              {radar.triggered ? "⚠ Disclosure trigger crossed" : "✓ Within materiality threshold"}
+            </span>
+            <span style={{ fontSize: 11.5, color: C.t3, fontFamily: M }}>threshold {fmtINR(radar.threshold)} (board-approved materiality policy)</span>
+          </div>
+          {radar.individuallyMaterial.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 10.5, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .6, marginBottom: 6 }}>Individually material</div>
+              {radar.individuallyMaterial.map((m) => (
+                <div key={m.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "4px 0", flexWrap: "wrap" }}>
+                  <span style={{ fontFamily: SR, color: C.t1, minWidth: 90 }}>{fmtINR(m.exposureINR)}</span>
+                  <span style={{ fontSize: 12.5, color: C.t2 }}>{m.title}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {radar.aggregated.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10.5, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .6, marginBottom: 6 }}>Aggregated related matters (the trap incumbents miss)</div>
+              {radar.aggregated.map((g) => (
+                <div key={g.group} style={{ padding: "4px 0" }}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <span style={{ fontFamily: SR, color: C.rd, minWidth: 90, fontWeight: 700 }}>{fmtINR(g.total)}</span>
+                    <span style={{ fontSize: 12.5, color: C.t1 }}>“{g.group}” group · {g.matters.length} related matters aggregate past threshold</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ fontSize: 11, color: C.t4, fontFamily: M, marginTop: 10 }}>One-click material-litigation schedule for the exchange filing / DRHP is generated from this set.</div>
+        </div>
+      </section>
+
+      {/* Exposure by forum */}
+      <section>
+        <SectionTitle>Exposure &amp; mix</SectionTitle>
+        <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "14px 16px" }}>
+          <div style={{ fontFamily: SR, fontSize: 28, fontWeight: 700, color: C.t1 }}>{fmtINR(stats.totalExposure)}</div>
+          <div style={{ fontSize: 11, fontFamily: M, color: C.t3, marginBottom: 12 }}>total tracked exposure · {stats.liveMatters} live matters</div>
+          <BarList rows={stats.byForum} total={stats.liveMatters} col={C.bl} />
+        </div>
+      </section>
+
+      {/* By business unit */}
+      <section>
+        <SectionTitle>By business unit</SectionTitle>
+        <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "14px 16px" }}>
+          <BarList rows={stats.byBU} total={stats.liveMatters} col={C.pp} />
+        </div>
+      </section>
+
+      {/* Outside-counsel scorecard */}
+      <section style={{ gridColumn: "1 / -1" }}>
+        <SectionTitle>Outside-counsel scorecard · responsiveness</SectionTitle>
+        <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 620 }}>
+            <thead><tr style={{ textAlign: "left", color: C.t3, fontFamily: M, fontSize: 9.5, letterSpacing: .5, textTransform: "uppercase", background: C.bg }}>
+              <th style={th}>Firm</th><th style={th}>Partner(s)</th><th style={th}>Matters</th><th style={th}>Exposure</th><th style={th}>Last update</th><th style={th}>Responsiveness</th>
+            </tr></thead>
+            <tbody>
+              {scorecard.map((f) => {
+                const col = f.responsiveness === "high" ? C.gn : f.responsiveness === "medium" ? C.am : C.rd;
+                return (
+                  <tr key={f.firm} style={{ borderTop: `1px solid ${C.br}` }}>
+                    <td style={{ ...td, color: C.t1, fontWeight: 500 }}>{f.firm}</td>
+                    <td style={{ ...td, color: C.t3, fontSize: 11 }}>{f.partners.join(", ") || "—"}</td>
+                    <td style={td}>{f.matters}</td>
+                    <td style={{ ...td, fontFamily: SR }}>{fmtINR(f.exposure)}</td>
+                    <td style={{ ...td, color: C.t2 }}>{f.lastUpdateDays === Infinity ? "—" : `${f.lastUpdateDays}d ago`}</td>
+                    <td style={td}><Chip col={col}>{f.responsiveness}</Chip></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function BarList({ rows, col }) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+      {rows.map(([label, n]) => (
+        <div key={label} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 11.5, color: C.t2, minWidth: 110, fontFamily: M }}>{label}</span>
+          <div style={{ flex: 1, height: 8, background: C.bg, borderRadius: 4, overflow: "hidden" }}>
+            <div style={{ width: `${(n / max) * 100}%`, height: "100%", background: col, borderRadius: 4 }} />
+          </div>
+          <span style={{ fontSize: 11.5, color: C.t3, fontFamily: SR, minWidth: 22, textAlign: "right" }}>{n}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Log inbound notice modal (deterministic statutory compute) ───────
+function LogNoticeModal({ onClose, onCreate }) {
+  const [issuer, setIssuer] = useState("");
+  const [subject, setSubject] = useState("");
+  const [type, setType] = useState("S138_NI_ACT");
+  const [received, setReceived] = useState(new Date().toISOString().slice(0, 10));
+  const [exposure, setExposure] = useState("");
+  const [owner, setOwner] = useState("");
+  const [counsel, setCounsel] = useState("");
+  const [err, setErr] = useState("");
+
+  const w = statutoryWindow(type);
+  const replyBy = new Date(new Date(received).getTime() + w.days * 86_400_000).toISOString();
+
+  function submit() {
+    if (!subject.trim()) { setErr("A subject is required."); return; }
+    if (!owner.trim() || !counsel.trim()) { setErr("Dual routing is mandatory — set both an internal owner and external counsel."); return; }
+    onCreate({
+      id: `n-new-${Date.now()}`, ref: `NTC-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      type, issuer: issuer || "Unspecified issuer", subject,
+      forum: w.label, receivedDate: new Date(received).toISOString(),
+      exposureINR: Number(exposure.replace(/[^0-9]/g, "")) || 0,
+      businessUnit: "—", affectedEntity: "—", internalOwner: owner, externalCounsel: counsel,
+      routing: "both", stage: "Logged", escalated: daysUntil(replyBy) <= 7, promotedMatterId: null,
+    });
+  }
+
+  return (
+    <div onClick={onClose} style={modalScrim}>
+      <div onClick={(e) => e.stopPropagation()} style={modalBox}>
+        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 4 }}>Log inbound notice</div>
+        <div style={{ fontSize: 11.5, color: C.t3, marginBottom: 16 }}>Pick the notice type → the statutory reply-by clock is computed from the named Indian statute, and routing to both an internal owner and external counsel is enforced.</div>
+        <label style={lbl}>Notice type</label>
+        <select value={type} onChange={(e) => setType(e.target.value)} style={inp}>
+          {Object.entries(STATUTORY_WINDOWS).map(([k, v]) => <option key={k} value={k}>{v.label} — {v.days}d</option>)}
+        </select>
+        <div style={{ background: `${C.tl}12`, border: `1px solid ${C.tl}44`, borderRadius: 8, padding: "9px 12px", margin: "0 0 12px" }}>
+          <div style={{ fontSize: 11, fontFamily: M, color: C.tl }}>{w.basis}</div>
+          <div style={{ fontSize: 12, color: C.t2, marginTop: 4 }}>Reply by <b style={{ color: C.t1 }}>{fmtDate(replyBy)}</b> · <span style={{ color: urgency(daysUntil(replyBy), C).col }}>{daysUntil(replyBy)} days</span></div>
+        </div>
+        <label style={lbl}>Subject</label>
+        <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Statutory demand — dishonour of cheque no. 004512" style={inp} />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <div><label style={lbl}>Issuer</label><input value={issuer} onChange={(e) => setIssuer(e.target.value)} placeholder="e.g. CGST Mumbai" style={inp} /></div>
+          <div><label style={lbl}>Received date</label><input type="date" value={received} onChange={(e) => setReceived(e.target.value)} style={inp} /></div>
+          <div><label style={lbl}>Exposure (₹)</label><input value={exposure} onChange={(e) => setExposure(e.target.value)} placeholder="e.g. 11500000" style={inp} /></div>
+          <div />
+          <div><label style={lbl}>Internal owner *</label><input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Vikram Shah (Finance)" style={inp} /></div>
+          <div><label style={lbl}>External counsel *</label><input value={counsel} onChange={(e) => setCounsel(e.target.value)} placeholder="e.g. L&S — R. Subramaniam" style={inp} /></div>
+        </div>
+        {err && <div style={{ color: "#f87171", fontSize: 12.5, marginBottom: 10 }}>{err}</div>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 4 }}>
+          <button onClick={onClose} style={ghostBtn}>Cancel</button>
+          <button onClick={submit} style={primaryBtn}>Track notice</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── shell ────────────────────────────────────────────────────────────
+const TABS = [
+  { id: "portfolio", label: "Portfolio & Hearings" },
+  { id: "notices", label: "Inbound Notices" },
+  { id: "dashboard", label: "GC Dashboard & SEBI Radar" },
+];
+
+export function LitigationCommandCenter() {
+  const [tab, setTab] = useState("portfolio");
+  const [extraNotices, setExtraNotices] = useState([]);
+  const [showLog, setShowLog] = useState(false);
+  const matters = LITIGATION_MATTERS;
+  const notices = useMemo(() => [...extraNotices, ...INBOUND_NOTICES], [extraNotices]);
+  const stats = useMemo(() => portfolioStats(matters, notices), [matters, notices]);
+  const radar = useMemo(() => disclosureRadar(matters), [matters]);
+
+  return (
+    <div style={{ padding: "26px 32px", fontFamily: F, color: C.t1, maxWidth: 1480, margin: "0 auto" }}>
+      <div style={{ marginBottom: 6, fontFamily: M, fontSize: 10.5, letterSpacing: 1.4, color: C.tl, textTransform: "uppercase" }}>Litigation &amp; notices · GC command center</div>
+      <div style={{ fontFamily: SR, fontSize: 28, fontWeight: 600, marginBottom: 4 }}>Never miss a date, a notice, or a disclosure</div>
+      <div style={{ fontSize: 13.5, color: C.t3, marginBottom: 20, maxWidth: "80ch" }}>
+        Every live matter, every inbound notice on a statutory clock, and the SEBI materiality picture — one pane, chain-sealed. Built on the AEGIS intake→matter spine for an Indian listed, consumer-facing company.
+      </div>
+
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+        <Tile label="Live matters" val={stats.liveMatters} col={C.bl} />
+        <Tile label="Hearings ≤ 7d" val={stats.hearings7} col={C.cy} />
+        <Tile label="Limitation at-risk" val={stats.limitationAtRisk} col={stats.limitationAtRisk ? C.rd : C.gn} />
+        <Tile label="Notices due ≤ 7d" val={stats.noticesDue7} sub={stats.noticesOverdue ? `${stats.noticesOverdue} overdue` : ""} col={stats.noticesDue7 ? C.am : C.gn} />
+        <Tile label="Total exposure" val={fmtINR(stats.totalExposure)} col={C.t1} />
+        <Tile label="SEBI disclosure" val={radar.triggered ? "TRIGGER" : "Clear"} col={radar.triggered ? C.rd : C.gn} />
+      </div>
+
+      <div style={{ display: "flex", gap: 6, borderBottom: `1px solid ${C.br}`, marginBottom: 20 }}>
+        {TABS.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{
+            padding: "9px 16px", background: "transparent", border: "none", borderBottom: `2px solid ${tab === t.id ? C.tl : "transparent"}`,
+            color: tab === t.id ? C.t1 : C.t3, fontFamily: F, fontSize: 13, fontWeight: tab === t.id ? 600 : 400, cursor: "pointer", marginBottom: -1,
+          }}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === "portfolio" && <PortfolioTab matters={matters} />}
+      {tab === "notices" && <NoticesTab notices={notices} onLog={() => setShowLog(true)} />}
+      {tab === "dashboard" && <DashboardTab matters={matters} />}
+
+      {showLog && <LogNoticeModal onClose={() => setShowLog(false)} onCreate={(n) => { setExtraNotices((x) => [n, ...x]); setShowLog(false); setTab("notices"); }} />}
+    </div>
+  );
+}
+
+// ── shared styles ────────────────────────────────────────────────────
+function SectionTitle({ children, noMargin }) {
+  return <div style={{ fontFamily: M, fontSize: 11, letterSpacing: .8, color: C.t2, textTransform: "uppercase", fontWeight: 600, marginBottom: noMargin ? 0 : 10 }}>{children}</div>;
+}
+const th = { padding: "9px 12px" };
+const td = { padding: "10px 12px", verticalAlign: "top" };
+const selStyle = { padding: "7px 10px", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 7, color: C.t1, fontFamily: F, fontSize: 12.5 };
+const lbl = { fontSize: 11, fontFamily: M, color: C.t3, letterSpacing: .5, textTransform: "uppercase", display: "block", marginBottom: 4 };
+const inp = { width: "100%", padding: "8px 10px", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 7, color: C.t1, fontFamily: F, fontSize: 13, marginBottom: 12, boxSizing: "border-box" };
+const primaryBtn = { flex: "none", padding: "10px 16px", background: C.tl, color: C.bg, border: "none", borderRadius: 8, fontFamily: F, fontSize: 13, fontWeight: 600, cursor: "pointer" };
+const ghostBtn = { padding: "9px 16px", background: "transparent", color: C.t2, border: `1px solid ${C.br}`, borderRadius: 8, fontFamily: F, fontSize: 13, cursor: "pointer" };
+const modalScrim = { position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "6vh 16px", zIndex: 50, overflowY: "auto" };
+const modalBox = { width: "min(680px,100%)", background: C.s1, border: `1px solid ${C.br}`, borderRadius: 12, padding: 22, boxSizing: "border-box" };

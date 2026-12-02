@@ -14,6 +14,7 @@ import { MatterManagementShell, AuditLogShell } from "./views/matter-shell.jsx";
 import { EDiscoveryHub } from "./views/ediscovery-hub.jsx";
 import { TrademarkHub } from "./views/trademark-hub.jsx";
 import { NoticeCockpit } from "./views/notice-cockpit.jsx";
+import { LitigationCommandCenter } from "./views/litigation-command-center.jsx";
 import { InvestigationsHub } from "./views/investigations-hub.jsx";
 import { AdminUsersShell, AdminRolesShell } from "./views/admin-shell.jsx";
 import { UserBadge } from "./views/user-badge.jsx";
@@ -93,6 +94,7 @@ export default function App(){
     ediscovery:EDiscoveryHub,
     trademark:TrademarkHub,
     notices:NoticeCockpit,
+    litigation:LitigationCommandCenter,
     architecture:ArchitectureView,
     users:AdminUsersShell,roles:AdminRolesShell,audit:AuditLogShell};
   // In the intake-only profile, any view outside the allowed set (e.g. a
