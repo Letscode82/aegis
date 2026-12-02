@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error — JS module without types
-import { diffToSegments, applySegments, changeCount, diffWordsOps } from "../src/internal/intake/signoff-redline.js";
+import { diffToSegments, applySegments, changeCount, diffWordsOps, applyAcceptedSuggestions } from "../src/internal/intake/signoff-redline.js";
 
 describe("diffWordsOps", () => {
   it("is all-equal for identical text", () => {
@@ -34,6 +34,29 @@ describe("diffToSegments + applySegments", () => {
 
   it("rejecting all changes reconstructs the original", () => {
     expect(applySegments(segs, {})).toBe(current);
+  });
+
+  it("applyAcceptedSuggestions applies only accepted before→after edits", () => {
+    const doc = "The term is two (2) years. Governing law is California. Non-solicit is 12 months.";
+    const suggestions = [
+      { id: "a", before: "two (2) years", after: "three (3) years", accepted: true },
+      { id: "b", before: "California", after: "New York", accepted: false },
+      { id: "c", before: "Non-solicit is 12 months", after: "Non-solicit is 6 months", accepted: true },
+    ];
+    const { text, applied, missed } = applyAcceptedSuggestions(doc, suggestions);
+    expect(applied).toBe(2);
+    expect(missed).toEqual([]);
+    expect(text).toContain("three (3) years");
+    expect(text).toContain("California"); // rejected → unchanged
+    expect(text).toContain("Non-solicit is 6 months");
+  });
+
+  it("applyAcceptedSuggestions reports a suggestion whose text no longer exists", () => {
+    const { applied, missed } = applyAcceptedSuggestions("hello world", [
+      { id: "x", before: "not present", after: "y", accepted: true },
+    ]);
+    expect(applied).toBe(0);
+    expect(missed).toEqual(["x"]);
   });
 
   it("mixed accept/reject reconstructs a valid blend", () => {

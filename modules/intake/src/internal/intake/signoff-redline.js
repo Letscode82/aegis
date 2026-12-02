@@ -97,3 +97,31 @@ export function applySegments(segments, accepted) {
 export function changeCount(segments) {
   return (segments || []).filter((s) => s.type === "change").length;
 }
+
+/** Apply one before→after suggestion at its first occurrence. Pure. */
+export function applySuggestion(text, before, after) {
+  const t = String(text == null ? "" : text);
+  const b = String(before == null ? "" : before);
+  if (!b) return { text: t, applied: false };
+  const i = t.indexOf(b);
+  if (i < 0) return { text: t, applied: false };
+  return { text: t.slice(0, i) + String(after == null ? "" : after) + t.slice(i + b.length), applied: true };
+}
+
+/**
+ * Apply the accepted suggestions (in order), each at its first occurrence.
+ * `suggestions` is [{ before, after, accepted }]. Returns the new text + how
+ * many applied + the ids that could not be located.
+ */
+export function applyAcceptedSuggestions(text, suggestions) {
+  let t = String(text == null ? "" : text);
+  let applied = 0;
+  const missed = [];
+  for (const s of suggestions || []) {
+    if (!s || !s.accepted) continue;
+    const r = applySuggestion(t, s.before, s.after);
+    if (r.applied) { t = r.text; applied++; }
+    else missed.push(s.id);
+  }
+  return { text: t, applied, missed };
+}
