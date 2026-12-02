@@ -19,6 +19,7 @@ import {
   LITIGATION_MATTERS, INBOUND_NOTICES, STATUTORY_WINDOWS,
   statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
   portfolioStats, hearingCalendar, disclosureRadar, counselScorecard,
+  contingentLiability, PROVISION_LABEL,
 } from "../data/litigation-india.js";
 
 const MATERIALITY_COL = { material: C.rd, watch: C.am, immaterial: C.t4 };
@@ -138,8 +139,11 @@ function PortfolioTab({ matters }) {
 
 // ── Inbound Notices ──────────────────────────────────────────────────
 function NoticesTab({ notices, onLog }) {
-  const enriched = useMemo(() => notices.map((n) => ({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
+  const [loc, setLoc] = useState("ALL");
+  const all = useMemo(() => notices.map((n) => ({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
     .sort((a, b) => a.days - b.days), [notices]);
+  const locations = ["ALL", ...Array.from(new Set(all.map((n) => n.affectedEntity).filter((x) => x && x !== "—")))];
+  const enriched = loc === "ALL" ? all : all.filter((n) => n.affectedEntity === loc);
   const overdue = enriched.filter((n) => n.days < 0).length;
   const due7 = enriched.filter((n) => n.days >= 0 && n.days <= 7).length;
 
@@ -152,7 +156,12 @@ function NoticesTab({ notices, onLog }) {
           <Tile label="Tracked" val={enriched.length} col={C.bl} />
           <Tile label="Escalated" val={enriched.filter((n) => n.escalated).length} col={C.pp} />
         </div>
-        <button onClick={onLog} style={primaryBtn}>+ Log inbound notice</button>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <select value={loc} onChange={(e) => setLoc(e.target.value)} style={selStyle}>
+            {locations.map((l) => <option key={l} value={l}>{l === "ALL" ? "All locations" : l}</option>)}
+          </select>
+          <button onClick={onLog} style={primaryBtn}>+ Log inbound notice</button>
+        </div>
       </div>
 
       <div style={{ fontSize: 12, color: C.t3, marginBottom: 14, maxWidth: "80ch" }}>
@@ -171,6 +180,7 @@ function NoticesTab({ notices, onLog }) {
                     <Chip col={C.tl}>{w.label}</Chip>
                     <span style={{ fontSize: 10.5, fontFamily: M, color: C.t4 }}>{n.ref}</span>
                     {n.escalated && <Chip col={C.pp}>⚠ escalated</Chip>}
+                    {n.capturedViaMobile && <Chip col={C.cy}>📱 field-captured</Chip>}
                     {n.promotedMatterId && <Chip col={C.em}>→ matter opened</Chip>}
                   </div>
                   <div style={{ fontSize: 13.5, color: C.t1, fontWeight: 500 }}>{n.subject}</div>
@@ -309,6 +319,75 @@ function BarList({ rows, col }) {
   );
 }
 
+// ── Audit · Contingent Liability (Ind AS 37) ─────────────────────────
+function ContingentLiabilityTab({ matters }) {
+  const cl = useMemo(() => contingentLiability(matters), [matters]);
+  const [bucket, setBucket] = useState("ALL");
+  const BUCKETS = [
+    { key: "probable", col: C.rd, note: "outflow likely → reserve recognised" },
+    { key: "possible", col: C.am, note: "disclosed as contingent liability" },
+    { key: "remote", col: C.t4, note: "neither provided nor disclosed" },
+  ];
+  const rows = bucket === "ALL" ? cl.rows : cl.rows.filter((r) => r.bucket === bucket);
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 18 }}>
+        <Tile label="Provision recognised" val={fmtINR(cl.totalProvision)} sub="probable · balance-sheet reserve" col={C.rd} />
+        <Tile label="Contingent liability disclosed" val={fmtINR(cl.contingentDisclosed)} sub="possible + unprovided probable" col={C.am} />
+        <Tile label="Disputes assessed" val={cl.rows.length} col={C.bl} />
+      </div>
+
+      <div style={{ fontSize: 12, color: C.t3, marginBottom: 14, maxWidth: "82ch" }}>
+        Every dispute is classified <b style={{ color: C.rd }}>Probable</b> / <b style={{ color: C.am }}>Possible</b> / <b style={{ color: C.t4 }}>Remote</b> (Ind AS 37) — the input the board, the statutory auditor and the quarterly SEBI disclosure all need. Probable matters carry a recognised reserve; possible matters are disclosed as contingent liabilities; remote matters are neither.
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12, marginBottom: 18 }}>
+        {BUCKETS.map((b) => {
+          const d = cl.buckets[b.key];
+          return (
+            <button key={b.key} onClick={() => setBucket(bucket === b.key ? "ALL" : b.key)} style={{
+              textAlign: "left", cursor: "pointer", background: bucket === b.key ? `${b.col}14` : C.s1,
+              border: `1px solid ${bucket === b.key ? b.col : C.br}`, borderLeft: `3px solid ${b.col}`, borderRadius: 10, padding: "12px 14px",
+            }}>
+              <div style={{ fontFamily: M, fontSize: 11, letterSpacing: .6, textTransform: "uppercase", color: b.col, fontWeight: 700 }}>{b.key}</div>
+              <div style={{ fontFamily: SR, fontSize: 20, fontWeight: 700, color: C.t1, marginTop: 4 }}>{fmtINR(d.exposure)}</div>
+              <div style={{ fontSize: 10.5, color: C.t3, marginTop: 2 }}>{d.matters.length} matters · {b.note}</div>
+              {b.key === "probable" && <div style={{ fontSize: 10.5, color: C.rd, fontFamily: M, marginTop: 3 }}>reserve {fmtINR(d.provision)}</div>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+        <SectionTitle noMargin>Contingent-liability schedule {bucket !== "ALL" ? `· ${bucket}` : ""}</SectionTitle>
+        <span style={{ fontSize: 11, color: C.t4, fontFamily: M }}>one-click export for the audit / SEBI filing</span>
+      </div>
+      <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 760 }}>
+          <thead><tr style={{ textAlign: "left", color: C.t3, fontFamily: M, fontSize: 9.5, letterSpacing: .5, textTransform: "uppercase", background: C.bg }}>
+            <th style={th}>Matter</th><th style={th}>Forum</th><th style={th}>Exposure</th><th style={th}>Classification</th><th style={th}>Provision</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const col = r.bucket === "probable" ? C.rd : r.bucket === "possible" ? C.am : C.t4;
+              return (
+                <tr key={r.id} style={{ borderTop: `1px solid ${C.br}` }}>
+                  <td style={{ ...td, maxWidth: 300 }}><div style={{ color: C.t1 }}>{r.title}</div><div style={{ fontSize: 10, color: C.t4, fontFamily: M }}>{r.cnr}</div></td>
+                  <td style={{ ...td, color: C.t2, fontSize: 11, fontFamily: M }}>{r.forum}</td>
+                  <td style={{ ...td, fontFamily: SR, whiteSpace: "nowrap" }}>{fmtINR(r.exposure)}</td>
+                  <td style={td}><Chip col={col}>{PROVISION_LABEL[r.bucket]}</Chip></td>
+                  <td style={{ ...td, fontFamily: SR, color: r.provisionAmount ? C.rd : C.t4, whiteSpace: "nowrap" }}>{r.provisionAmount ? fmtINR(r.provisionAmount) : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ── Log inbound notice modal (deterministic statutory compute) ───────
 function LogNoticeModal({ onClose, onCreate }) {
   const [issuer, setIssuer] = useState("");
@@ -415,6 +494,7 @@ function LogNoticeModal({ onClose, onCreate }) {
 const TABS = [
   { id: "portfolio", label: "Portfolio & Hearings" },
   { id: "notices", label: "Inbound Notices" },
+  { id: "audit", label: "Audit · Contingent Liability" },
   { id: "dashboard", label: "GC Dashboard & SEBI Radar" },
 ];
 
@@ -455,6 +535,7 @@ export function LitigationCommandCenter() {
 
       {tab === "portfolio" && <PortfolioTab matters={matters} />}
       {tab === "notices" && <NoticesTab notices={notices} onLog={() => setShowLog(true)} />}
+      {tab === "audit" && <ContingentLiabilityTab matters={matters} />}
       {tab === "dashboard" && <DashboardTab matters={matters} />}
 
       {showLog && <LogNoticeModal onClose={() => setShowLog(false)} onCreate={(n) => { setExtraNotices((x) => [n, ...x]); setShowLog(false); setTab("notices"); }} />}

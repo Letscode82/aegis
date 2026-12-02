@@ -53,6 +53,9 @@ export const STATUTORY_WINDOWS = {
   ARBITRATION: { days: 30, basis: "Arbitration Act §21 — 30 days to respond to invocation", label: "Arbitration invocation" },
   LABOUR: { days: 15, basis: "ID Act — 15 days to respond", label: "Labour / ID Act notice" },
   SUMMONS: { days: 30, basis: "CPC — written statement within 30 days (ext. to 90)", label: "Court summons" },
+  LEGAL_METROLOGY: { days: 15, basis: "Legal Metrology Act 2009 — reply before compounding/adjudication", label: "Legal Metrology notice" },
+  FSSAI: { days: 15, basis: "FSS Act 2006 — 15 days to reply to improvement/show-cause notice", label: "FSSAI / food-safety notice" },
+  POLLUTION: { days: 15, basis: "Water/Air Act / E(P) Act — 15-day show-cause before direction", label: "Pollution board notice" },
 };
 
 export function statutoryWindow(type) {
@@ -255,6 +258,30 @@ export const INBOUND_NOTICES = [
     externalCounsel: "Pending assignment", routing: "internal", stage: "Triage",
     escalated: false, promotedMatterId: null,
   },
+  {
+    id: "n-09", ref: "NTC-2026-0127", type: "LEGAL_METROLOGY", issuer: "Controller of Legal Metrology, Pune",
+    subject: "Notice — declaration / net-quantity discrepancy on pre-packaged SKUs",
+    forum: "Legal Metrology Dept, Maharashtra", receivedDate: inDays(-4), exposureINR: 6_00_000,
+    businessUnit: "Packaging / Plant Ops", affectedEntity: "Pune depot", internalOwner: "Meera Krishnan (Head, Customer Care)",
+    externalCounsel: "Local counsel", routing: "both", stage: "Field-captured → triage",
+    escalated: true, promotedMatterId: null, capturedViaMobile: true,
+  },
+  {
+    id: "n-10", ref: "NTC-2026-0131", type: "FSSAI", issuer: "Designated Officer, FSSAI — Guwahati",
+    subject: "Improvement notice — labelling non-compliance at manufacturing unit",
+    forum: "FSSAI, Assam", receivedDate: inDays(-6), exposureINR: 12_00_000,
+    businessUnit: "Quality / Plant Ops", affectedEntity: "Guwahati plant", internalOwner: "Priya Nair (Head, Quality)",
+    externalCounsel: "Local counsel", routing: "both", stage: "Response drafted",
+    escalated: false, promotedMatterId: null, capturedViaMobile: true,
+  },
+  {
+    id: "n-11", ref: "NTC-2026-0134", type: "POLLUTION", issuer: "State Pollution Control Board, Tamil Nadu",
+    subject: "Show-cause — effluent parameter exceedance at plant",
+    forum: "TNPCB", receivedDate: inDays(-3), exposureINR: 45_00_000,
+    businessUnit: "EHS / Plant Ops", affectedEntity: "Hosur plant", internalOwner: "Priya Nair (Head, Quality)",
+    externalCounsel: "Environmental counsel — pending", routing: "both", stage: "Under review",
+    escalated: true, promotedMatterId: null, capturedViaMobile: false,
+  },
 ];
 
 /** The statutory reply-by date for a notice (received + window). */
@@ -334,4 +361,57 @@ export function counselScorecard(matters = LITIGATION_MATTERS) {
   return Object.values(firms)
     .map((f) => ({ ...f, partners: [...f.partners], responsiveness: f.lastUpdateDays <= 3 ? "high" : f.lastUpdateDays <= 7 ? "medium" : "low" }))
     .sort((a, b) => b.exposure - a.exposure);
+}
+
+// ── Contingent-liability classification (Ind AS 37) ──────────────────
+// Every dispute is bucketed Probable / Possible / Remote — the input a
+// listed company needs for quarterly SEBI disclosure and the statutory
+// audit's contingent-liability schedule (the "₹450+ Cr contingent
+// liabilities" line in a consumer-company balance sheet).
+//   • PROBABLE → outflow likely → PROVIDE (a reserve is recognised).
+//   • POSSIBLE → not probable but not remote → DISCLOSE as a contingent
+//     liability (no provision).
+//   • REMOTE  → ignore (neither provide nor disclose).
+// Per-matter assessment is counsel's call; the override map models that
+// judgement, falling back to a deterministic rule from materiality.
+const PROVISION_OVERRIDE = {
+  "m-ibc-01": "possible", "m-sebi-01": "possible", "m-writ-01": "possible",
+  "m-cci-01": "possible", "m-cons-01": "probable", "m-cheque-01": "probable",
+  "m-tax-01": "probable", "m-lab-01": "possible", "m-arb-01": "possible",
+  "m-cons-02": "remote", "m-cheque-02": "probable", "m-cons-03": "remote",
+};
+// Fraction of exposure recognised as a reserve when PROBABLE (counsel's
+// best estimate; demo heuristic).
+const PROVISION_RATE = 0.6;
+
+export function classifyProvision(matter) {
+  const bucket = PROVISION_OVERRIDE[matter.id]
+    || (matter.materiality === "material" ? "possible" : matter.materiality === "watch" ? "possible" : "remote");
+  const exposure = matter.exposureINR || 0;
+  const provisionAmount = bucket === "probable" ? Math.round(exposure * PROVISION_RATE) : 0;
+  return { bucket, exposure, provisionAmount };
+}
+
+export const PROVISION_LABEL = {
+  probable: "Probable — provided", possible: "Possible — disclosed", remote: "Remote — not disclosed",
+};
+
+/** Ind AS 37 roll-up for the audit / SEBI contingent-liability schedule. */
+export function contingentLiability(matters = LITIGATION_MATTERS) {
+  const rows = matters.map((m) => ({ ...m, ...classifyProvision(m) }));
+  const by = (b) => rows.filter((r) => r.bucket === b);
+  const sum = (rs, k) => rs.reduce((a, r) => a + (r[k] || 0), 0);
+  const probable = by("probable"), possible = by("possible"), remote = by("remote");
+  return {
+    rows,
+    buckets: {
+      probable: { matters: probable, exposure: sum(probable, "exposure"), provision: sum(probable, "provisionAmount") },
+      possible: { matters: possible, exposure: sum(possible, "exposure"), provision: 0 },
+      remote: { matters: remote, exposure: sum(remote, "exposure"), provision: 0 },
+    },
+    // What the balance sheet shows: provision recognised + contingent
+    // liability disclosed (possible + the unprovided part of probable).
+    totalProvision: sum(probable, "provisionAmount"),
+    contingentDisclosed: sum(possible, "exposure") + (sum(probable, "exposure") - sum(probable, "provisionAmount")),
+  };
 }
