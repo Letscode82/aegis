@@ -59,31 +59,43 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
   const [aiBusy, setAiBusy] = useState(false);
   const nChanges = useMemo(() => changeCount(segments), [segments]);
 
+  // Conversational assistant: a chat log + the reviewer's current SELECTION so
+  // the AI can revise just the section they highlighted, not the whole doc.
+  const [tab, setTab] = useState("assistant");
+  const [sel, setSel] = useState(null); // { start, end, text }
+  const [chat, setChat] = useState([]); // [{ role: "user"|"ai", content, scope? }]
+  // A selection is valid only while its indices still match the live text.
+  const activeSel = sel && sel.text && text.slice(sel.start, sel.end) === sel.text ? sel : null;
+
   const askAI = useCallback(async () => {
     const inst = instruction.trim();
     if (!inst) { setNote("Tell the AI what to change first."); return; }
-    setAiBusy(true); setNote(null);
+    const useSel = sel && sel.text && text.slice(sel.start, sel.end) === sel.text ? sel : null;
+    setAiBusy(true); setNote(null); setInstruction("");
+    setChat((c) => [...c, { role: "user", content: inst, scope: useSel ? "selection" : "document" }]);
     try {
       const r = await fetch(`/api/intake/tickets/${encodeURIComponent(ticket.id)}/ai-edit`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ instruction: inst, text }),
+        body: JSON.stringify({ instruction: inst, text, selection: useSel ? useSel.text : "" }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || `AI edit failed (HTTP ${r.status})`);
-      const segs = diffToSegments(text, d.revised);
+      const newFull = useSel ? text.slice(0, useSel.start) + d.revised + text.slice(useSel.end) : d.revised;
+      const segs = diffToSegments(text, newFull);
       const n = changeCount(segs);
-      if (n === 0) { setNote("The AI returned no changes for that — try rephrasing."); return; }
+      if (n === 0) { setChat((c) => [...c, { role: "ai", content: "No change needed — the document already reads that way." }]); return; }
       const acc = {}; segs.forEach((s) => { if (s.type === "change") acc[s.id] = true; });
-      setSegments(segs); setAccepted(acc); setMode("redline"); setInstruction("");
-    } catch (e) { setNote(String(e.message || e)); }
+      setSegments(segs); setAccepted(acc); setMode("redline");
+      setChat((c) => [...c, { role: "ai", content: `Proposed ${n} change${n === 1 ? "" : "s"}${useSel ? " in the selected section" : ""} — review the redline, accept or reject, then Apply.` }]);
+    } catch (e) { setChat((c) => [...c, { role: "ai", content: "⚠ " + String(e.message || e) }]); }
     finally { setAiBusy(false); }
-  }, [instruction, text, ticket]);
+  }, [instruction, text, ticket, sel]);
 
   const toggleChange = (id) => setAccepted((a) => ({ ...a, [id]: !a[id] }));
   const acceptAll = () => setAccepted(() => { const a = {}; segments.forEach((s) => { if (s.type === "change") a[s.id] = true; }); return a; });
   const rejectAll = () => setAccepted(() => { const a = {}; segments.forEach((s) => { if (s.type === "change") a[s.id] = false; }); return a; });
   const applyRedline = useCallback(() => {
-    setText(applySegments(segments, accepted)); setDirty(true); setMode("edit"); setSegments([]); setNote("Applied the accepted changes — review, then save.");
+    setText(applySegments(segments, accepted)); setDirty(true); setMode("edit"); setSegments([]); setSel(null); setNote("Applied the accepted changes — review, then save.");
   }, [segments, accepted]);
   const discardRedline = () => { setMode("edit"); setSegments([]); setNote("Discarded the AI's proposal."); };
 
@@ -164,29 +176,46 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
                 ) : (
                   <textarea
                     value={text}
-                    onChange={(e) => { setText(e.target.value); setDirty(true); }}
+                    onChange={(e) => { setText(e.target.value); setDirty(true); setSel(null); }}
+                    onSelect={(e) => { const t = e.target; if (t.selectionEnd > t.selectionStart) setSel({ start: t.selectionStart, end: t.selectionEnd, text: text.slice(t.selectionStart, t.selectionEnd) }); }}
                     spellCheck={false}
                     style={{ width: "100%", minHeight: 520, border: "none", outline: "none", resize: "vertical", padding: "56px 64px", fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 13.5, lineHeight: 1.7, color: "#111", background: "transparent", boxSizing: "border-box" }}
                   />
                 )}
               </div>
             </div>
-            {/* AI command bar */}
-            <div style={{ display: "flex", gap: 8, padding: "10px 14px", background: C.cd, borderTop: `1px solid ${C.br}` }}>
-              <input
-                value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && !aiBusy && mode === "edit") askAI(); }}
-                disabled={mode === "redline" || aiBusy}
-                placeholder={mode === "redline" ? "Apply or discard the current redline first…" : "Ask the AI to revise — e.g. “make the term 3 years”, “add a mutual indemnity cap”…"}
-                style={{ flex: 1, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "9px 11px" }}
-              />
-              <div onClick={aiBusy || mode === "redline" ? undefined : askAI} style={btn(C.tl, C.bg)}>{aiBusy ? "Drafting…" : "✎ Redline with AI"}</div>
-            </div>
           </div>
 
-          {/* Finalize rail */}
-          <div style={{ width: 320, flexShrink: 0, borderLeft: `1px solid ${C.br}`, background: C.cd, overflow: "auto", padding: 16 }}>
+          {/* Right rail — tabbed: AI assistant + Finalize */}
+          <div style={{ width: 380, flexShrink: 0, borderLeft: `1px solid ${C.br}`, background: C.cd, display: "flex", flexDirection: "column", minHeight: 0 }}>
+            <div style={{ display: "flex", borderBottom: `1px solid ${C.br}` }}>
+              {[["assistant", "✨ AI assistant"], ["finalize", "✓ Finalize"]].map(([k, label]) => (
+                <div key={k} onClick={() => setTab(k)} style={{ flex: 1, textAlign: "center", padding: "10px 8px", fontSize: 10, fontFamily: M, letterSpacing: 1, textTransform: "uppercase", fontWeight: 700, cursor: "pointer", color: tab === k ? C.cy : C.t3, borderBottom: `2px solid ${tab === k ? C.cy : "transparent"}` }}>{label}</div>
+              ))}
+            </div>
+
+            {tab === "assistant" ? (
+              <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+                <div style={{ padding: "9px 14px", borderBottom: `1px solid ${C.br}33`, fontSize: 10, fontFamily: M, color: activeSel ? C.tl : C.t4, lineHeight: 1.5 }}>
+                  {activeSel ? `✎ Editing the selected section (${activeSel.text.length} chars) — the AI changes only that` : "Select text in the document to target a section — or just ask about the whole document."}
+                </div>
+                <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
+                  {chat.length === 0 && <div style={{ fontSize: 11, color: C.t4, fontFamily: F, lineHeight: 1.6 }}>Ask me to change anything — e.g. “make the term 3 years”, “add a mutual indemnity cap of $1M”, or <b style={{ color: C.t3 }}>select clause 6</b> and say “soften the non-solicit to 6 months”. I’ll propose a redline you accept or reject.</div>}
+                  {chat.map((m, i) => (
+                    <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "90%", background: m.role === "user" ? C.cy : C.s1, color: m.role === "user" ? C.bg : C.t1, borderRadius: 8, padding: "7px 10px", fontSize: 11.5, fontFamily: F, lineHeight: 1.5 }}>
+                      {m.scope === "selection" && <div style={{ fontSize: 8.5, fontFamily: M, letterSpacing: .5, textTransform: "uppercase", opacity: .8, marginBottom: 2 }}>↳ on selected section</div>}
+                      {m.content}
+                    </div>
+                  ))}
+                  {aiBusy && <div style={{ alignSelf: "flex-start", fontSize: 11, color: C.tl, fontFamily: M }}>✦ thinking…</div>}
+                </div>
+                <div style={{ display: "flex", gap: 7, padding: "10px 14px", borderTop: `1px solid ${C.br}` }}>
+                  <input value={instruction} onChange={(e) => setInstruction(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !aiBusy && mode === "edit") askAI(); }} disabled={mode === "redline" || aiBusy} placeholder={mode === "redline" ? "Apply or discard the redline first…" : "Tell the AI what to change…"} style={{ flex: 1, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "8px 10px" }} />
+                  <div onClick={aiBusy || mode === "redline" ? undefined : askAI} style={{ ...btn(C.tl, C.bg), padding: "8px 14px" }}>{aiBusy ? "…" : "Send"}</div>
+                </div>
+              </div>
+            ) : (
+            <div style={{ flex: 1, overflow: "auto", padding: 16 }}>
             <div style={{ fontSize: 10, fontFamily: M, letterSpacing: 1.2, color: C.t2, textTransform: "uppercase", fontWeight: 700, marginBottom: 4 }}>Finalize for client</div>
             <div style={{ fontSize: 10, color: C.t4, fontFamily: M, marginBottom: 12 }}>Fill the blanks, then apply — or edit the document directly on the left.</div>
 
@@ -218,6 +247,8 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
             <div style={{ fontSize: 9, color: C.t4, fontFamily: M, marginTop: 12, lineHeight: 1.6 }}>
               Save your edits, then sign off with <b style={{ color: C.t2 }}>Approve step</b> in the cockpit. The client-ready file is the instrument only — no AI notes.
             </div>
+            </div>
+            )}
           </div>
         </div>
       </div>

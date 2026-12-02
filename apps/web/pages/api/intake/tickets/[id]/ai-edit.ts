@@ -30,9 +30,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (!actor) return;
 
   const id = typeof req.query.id === "string" ? req.query.id : "";
-  const body = (req.body ?? {}) as { instruction?: unknown; text?: unknown };
+  const body = (req.body ?? {}) as { instruction?: unknown; text?: unknown; selection?: unknown };
   const instruction = String(body.instruction ?? "").trim();
   const text = String(body.text ?? "").trim();
+  // Optional: revise ONLY this excerpt (the reviewer's selection). When present,
+  // the model returns just the revised excerpt; the client splices it back in.
+  const selection = typeof body.selection === "string" ? body.selection : "";
   if (!id) return res.status(400).json({ ok: false, error: "Missing ticket id" });
   if (instruction.length < 2) return res.status(400).json({ ok: false, error: "Enter what you'd like changed." });
   if (!text) return res.status(400).json({ ok: false, error: "No document text to revise." });
@@ -44,29 +47,50 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   });
   if (!ticket) return res.status(404).json({ ok: false, error: "Ticket not found" });
 
-  const prompt = [
-    "You are a senior attorney revising a legal document during sign-off review.",
-    "Apply ONLY the reviewer's requested change to the document below. Keep everything",
-    "else EXACTLY as-is — same section numbering, same wording, same formatting and",
-    "line breaks — so a redline shows only the intended change. Do not add commentary,",
-    "do not summarise, do not wrap in code fences. Return the COMPLETE revised document",
-    "text and nothing else.",
-    "",
-    `REVIEWER'S REQUESTED CHANGE: ${instruction}`,
-    "",
-    "CURRENT DOCUMENT:",
-    '"""',
-    text.slice(0, 24000),
-    '"""',
-  ].join("\n");
+  const scoped = selection.trim().length > 0;
+  const prompt = scoped
+    ? [
+        "You are a senior attorney revising ONE excerpt of a legal document during sign-off review.",
+        "Apply ONLY the reviewer's requested change to the EXCERPT below. Keep everything else in the",
+        "excerpt exactly as-is — same wording and formatting — so a redline shows only the intended",
+        "change. Do NOT return the whole document, only the revised excerpt. No commentary, no code fences.",
+        "",
+        `REVIEWER'S REQUESTED CHANGE: ${instruction}`,
+        "",
+        "FULL DOCUMENT (for context only — do not return it):",
+        '"""',
+        text.slice(0, 20000),
+        '"""',
+        "",
+        "EXCERPT TO REVISE (return ONLY the revised version of this):",
+        '"""',
+        selection.slice(0, 8000),
+        '"""',
+      ].join("\n")
+    : [
+        "You are a senior attorney revising a legal document during sign-off review.",
+        "Apply ONLY the reviewer's requested change to the document below. Keep everything",
+        "else EXACTLY as-is — same section numbering, same wording, same formatting and",
+        "line breaks — so a redline shows only the intended change. Do not add commentary,",
+        "do not summarise, do not wrap in code fences. Return the COMPLETE revised document",
+        "text and nothing else.",
+        "",
+        `REVIEWER'S REQUESTED CHANGE: ${instruction}`,
+        "",
+        "CURRENT DOCUMENT:",
+        '"""',
+        text.slice(0, 24000),
+        '"""',
+      ].join("\n");
 
   try {
     ensureServerClaudeTransport();
-    const revised = (await callClaude(prompt, { maxTokens: 4000, timeout: 55000 })).trim();
-    if (!revised || revised.length < 50) {
+    const revised = (await callClaude(prompt, { maxTokens: scoped ? 2000 : 4000, timeout: 55000 })).trim();
+    const minLen = scoped ? 1 : 50;
+    if (!revised || revised.length < minLen) {
       return res.status(502).json({ ok: false, error: "The AI didn't return a usable revision — try rephrasing, or edit the document directly." });
     }
-    return res.status(200).json({ ok: true, revised });
+    return res.status(200).json({ ok: true, revised, scope: scoped ? "selection" : "document" });
   } catch (err) {
     console.error("[/api/intake/tickets/[id]/ai-edit] failed:", err);
     return res.status(502).json({ ok: false, error: "AI is unavailable right now — edit the document directly, or try again." });
