@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import { C, F, M, SR } from "@aegis/ui";
+import { diffToSegments, applySegments, changeCount } from "./signoff-redline";
 
 // ── Legal sign-off document workspace ────────────────────────────────
 //
@@ -49,6 +50,43 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
   const [note, setNote] = useState(null);
   const remaining = useMemo(() => remainingPlaceholders(text), [text]);
 
+  // AI-assisted redline: mode "edit" (free editing) ↔ "redline" (review the
+  // AI's proposed changes, accept/reject each). `accepted` maps change-id → bool.
+  const [mode, setMode] = useState("edit");
+  const [instruction, setInstruction] = useState("");
+  const [segments, setSegments] = useState([]);
+  const [accepted, setAccepted] = useState({});
+  const [aiBusy, setAiBusy] = useState(false);
+  const nChanges = useMemo(() => changeCount(segments), [segments]);
+
+  const askAI = useCallback(async () => {
+    const inst = instruction.trim();
+    if (!inst) { setNote("Tell the AI what to change first."); return; }
+    setAiBusy(true); setNote(null);
+    try {
+      const r = await fetch(`/api/intake/tickets/${encodeURIComponent(ticket.id)}/ai-edit`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ instruction: inst, text }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || `AI edit failed (HTTP ${r.status})`);
+      const segs = diffToSegments(text, d.revised);
+      const n = changeCount(segs);
+      if (n === 0) { setNote("The AI returned no changes for that — try rephrasing."); return; }
+      const acc = {}; segs.forEach((s) => { if (s.type === "change") acc[s.id] = true; });
+      setSegments(segs); setAccepted(acc); setMode("redline"); setInstruction("");
+    } catch (e) { setNote(String(e.message || e)); }
+    finally { setAiBusy(false); }
+  }, [instruction, text, ticket]);
+
+  const toggleChange = (id) => setAccepted((a) => ({ ...a, [id]: !a[id] }));
+  const acceptAll = () => setAccepted(() => { const a = {}; segments.forEach((s) => { if (s.type === "change") a[s.id] = true; }); return a; });
+  const rejectAll = () => setAccepted(() => { const a = {}; segments.forEach((s) => { if (s.type === "change") a[s.id] = false; }); return a; });
+  const applyRedline = useCallback(() => {
+    setText(applySegments(segments, accepted)); setDirty(true); setMode("edit"); setSegments([]); setNote("Applied the accepted changes — review, then save.");
+  }, [segments, accepted]);
+  const discardRedline = () => { setMode("edit"); setSegments([]); setNote("Discarded the AI's proposal."); };
+
   const onFill = (k, v) => setFill((f) => ({ ...f, [k]: v }));
 
   const applyFill = useCallback(() => {
@@ -94,15 +132,56 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
         </div>
 
         <div style={{ display: "flex", gap: 0, flex: 1, minHeight: 0 }}>
-          {/* Document page (editable) */}
-          <div style={{ flex: 1, minWidth: 0, overflow: "auto", background: "#6b7280", padding: "20px", display: "flex", justifyContent: "center" }}>
-            <div style={{ width: "100%", maxWidth: 820, background: "#fff", boxShadow: "0 2px 18px rgba(0,0,0,.35)", borderRadius: 2 }}>
-              <textarea
-                value={text}
-                onChange={(e) => { setText(e.target.value); setDirty(true); }}
-                spellCheck={false}
-                style={{ width: "100%", minHeight: 560, border: "none", outline: "none", resize: "vertical", padding: "56px 64px", fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 13.5, lineHeight: 1.7, color: "#111", background: "transparent", boxSizing: "border-box" }}
+          {/* Document pane — edit (textarea) or redline (accept/reject) */}
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", background: "#6b7280" }}>
+            {mode === "redline" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", background: C.cd, borderBottom: `1px solid ${C.br}`, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 10, fontFamily: M, color: C.tl, letterSpacing: 1, textTransform: "uppercase", fontWeight: 700 }}>✎ AI redline · {nChanges} change{nChanges === 1 ? "" : "s"}</span>
+                <span style={{ fontSize: 9.5, fontFamily: M, color: C.t4 }}>accept or reject each; then apply</span>
+                <div style={{ flex: 1 }} />
+                <div onClick={acceptAll} style={{ ...btn(C.gn + "22", C.gn, `1px solid ${C.gn}`), padding: "5px 10px" }}>✓ Accept all</div>
+                <div onClick={rejectAll} style={{ ...btn(C.s1, C.t2, `1px solid ${C.br}`), padding: "5px 10px" }}>↩ Reject all</div>
+                <div onClick={applyRedline} style={{ ...btn(C.cy, C.bg), padding: "5px 12px" }}>Apply →</div>
+                <div onClick={discardRedline} style={{ ...btn("transparent", C.rd, `1px solid ${C.rd}`), padding: "5px 10px" }}>Discard</div>
+              </div>
+            )}
+            <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "20px", display: "flex", justifyContent: "center" }}>
+              <div style={{ width: "100%", maxWidth: 820, background: "#fff", boxShadow: "0 2px 18px rgba(0,0,0,.35)", borderRadius: 2 }}>
+                {mode === "redline" ? (
+                  <div style={{ padding: "56px 64px", fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 13.5, lineHeight: 1.7, color: "#111", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {segments.map((s, idx) => {
+                      if (s.type === "equal") return <span key={idx}>{s.text}</span>;
+                      const on = !!accepted[s.id];
+                      return (
+                        <span key={idx} style={{ borderBottom: "1px dotted #c7c7c7" }}>
+                          {s.before && <del style={{ color: "#b42318", textDecoration: "line-through", opacity: on ? 0.55 : 1, background: on ? "transparent" : "#fde8e6" }}>{s.before}</del>}
+                          {s.after && <ins style={{ color: "#067647", textDecoration: "none", borderBottom: "1px solid #067647", opacity: on ? 1 : 0.4, background: on ? "#e7f6ee" : "transparent" }}>{s.after}</ins>}
+                          <button type="button" onClick={() => toggleChange(s.id)} title={on ? "Accepted — click to reject" : "Rejected — click to accept"} style={{ fontFamily: "ui-monospace, monospace", fontSize: 9, margin: "0 2px", padding: "0 5px", borderRadius: 3, border: "none", cursor: "pointer", verticalAlign: "middle", background: on ? "#067647" : "#9ca3af", color: "#fff" }}>{on ? "✓AI" : "↩orig"}</button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <textarea
+                    value={text}
+                    onChange={(e) => { setText(e.target.value); setDirty(true); }}
+                    spellCheck={false}
+                    style={{ width: "100%", minHeight: 520, border: "none", outline: "none", resize: "vertical", padding: "56px 64px", fontFamily: "Georgia, 'Times New Roman', serif", fontSize: 13.5, lineHeight: 1.7, color: "#111", background: "transparent", boxSizing: "border-box" }}
+                  />
+                )}
+              </div>
+            </div>
+            {/* AI command bar */}
+            <div style={{ display: "flex", gap: 8, padding: "10px 14px", background: C.cd, borderTop: `1px solid ${C.br}` }}>
+              <input
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !aiBusy && mode === "edit") askAI(); }}
+                disabled={mode === "redline" || aiBusy}
+                placeholder={mode === "redline" ? "Apply or discard the current redline first…" : "Ask the AI to revise — e.g. “make the term 3 years”, “add a mutual indemnity cap”…"}
+                style={{ flex: 1, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "9px 11px" }}
               />
+              <div onClick={aiBusy || mode === "redline" ? undefined : askAI} style={btn(C.tl, C.bg)}>{aiBusy ? "Drafting…" : "✎ Redline with AI"}</div>
             </div>
           </div>
 
