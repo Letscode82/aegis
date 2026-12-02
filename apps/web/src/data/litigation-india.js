@@ -491,3 +491,45 @@ export function ipEnforcementStats() {
     raids: IP_ENFORCEMENT.raids.length,
   };
 }
+
+// ── Response playbooks (pre-approved templates) ──────────────────────
+// Routine, low-value notices are resolved in-house from a pre-approved
+// template that the AI tailors — so junior in-house counsel close
+// 70-80% of them without an external law firm.
+export const RESPONSE_PLAYBOOKS = [
+  {
+    id: "pb-consumer", title: "Consumer complaint — first response", tier: "Routine",
+    appliesTo: ["CONSUMER"], resolutionRate: 0.82, approvedBy: "GC office",
+    body: "Without admission of liability, the Company acknowledges the complaint bearing no. {{ref}} and is examining the concern raised regarding {{subject}}. The Company reserves all rights and contentions. A detailed response / resolution will be provided within the statutory timeline. The Company remains committed to fair resolution and may offer {{remedy}} on a goodwill basis, without precedent.",
+  },
+  {
+    id: "pb-138", title: "§138 demand — rights-reserving reply", tier: "Routine",
+    appliesTo: ["S138_NI_ACT", "LEGAL_DEMAND"], resolutionRate: 0.70, approvedBy: "GC office",
+    body: "This is in reply to your notice dated {{date}}. The contents are denied save as expressly admitted. The dishonour, if any, is disputed and/or arises from {{reason}}. Your client is put to strict proof. This reply is without prejudice to the Company's rights and contentions, all of which are expressly reserved. Any coercive step will be defended at your client's risk as to costs.",
+  },
+  {
+    id: "pb-cnd", title: "Cease-and-desist — holding reply", tier: "Standard",
+    appliesTo: ["LEGAL_DEMAND"], resolutionRate: 0.60, approvedBy: "Brand counsel",
+    body: "We write on behalf of the Company in response to your communication dated {{date}}. The allegations are denied in entirety. The Company's use of {{mark}} is bona fide and lawful. Your client is called upon to withdraw the unwarranted threats, failing which the Company reserves its right to seek relief including under the groundless-threats provisions. All rights reserved.",
+  },
+  {
+    id: "pb-fssai", title: "FSSAI improvement notice — compliance response", tier: "Routine",
+    appliesTo: ["FSSAI"], resolutionRate: 0.75, approvedBy: "Quality + GC office",
+    body: "The Company acknowledges improvement notice no. {{ref}} dated {{date}} concerning {{subject}} at {{location}}. The Company has initiated corrective action: {{corrective}}. Evidence of compliance (CAPA report, photographs, revised labels) is enclosed / will be furnished within the time granted. The Company is committed to full compliance with the FSS Act and Regulations.",
+  },
+  {
+    id: "pb-lm", title: "Legal Metrology — compounding response", tier: "Routine",
+    appliesTo: ["LEGAL_METROLOGY"], resolutionRate: 0.78, approvedBy: "Packaging + GC office",
+    body: "With reference to notice no. {{ref}} dated {{date}} under the Legal Metrology Act, 2009 regarding {{subject}} at {{location}}, the Company submits that the discrepancy, if any, was inadvertent and has been rectified. Without admission, the Company is willing to have the matter compounded under the Act and requests the quantum be intimated. All rights reserved.",
+  },
+];
+
+export function playbookStats() {
+  const avg = RESPONSE_PLAYBOOKS.reduce((a, p) => a + p.resolutionRate, 0) / RESPONSE_PLAYBOOKS.length;
+  return {
+    templates: RESPONSE_PLAYBOOKS.length,
+    avgResolution: Math.round(avg * 100),
+    // Illustrative external-fee avoidance for routine matters handled in-house.
+    estAnnualSaving: 1_80_00_000,
+  };
+}

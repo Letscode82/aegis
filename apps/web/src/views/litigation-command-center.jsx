@@ -21,6 +21,7 @@ import {
   portfolioStats, hearingCalendar, disclosureRadar, counselScorecard,
   contingentLiability, PROVISION_LABEL,
   COURT_SOURCES, runCourtSync, IP_ENFORCEMENT, ipEnforcementStats,
+  RESPONSE_PLAYBOOKS, playbookStats,
 } from "../data/litigation-india.js";
 
 const MATERIALITY_COL = { material: C.rd, watch: C.am, immaterial: C.t4 };
@@ -148,7 +149,7 @@ function PortfolioTab({ matters }) {
 }
 
 // ── Inbound Notices ──────────────────────────────────────────────────
-function NoticesTab({ notices, onLog }) {
+function NoticesTab({ notices, onLog, onFieldCapture }) {
   const [loc, setLoc] = useState("ALL");
   const all = useMemo(() => notices.map((n) => ({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
     .sort((a, b) => a.days - b.days), [notices]);
@@ -170,6 +171,7 @@ function NoticesTab({ notices, onLog }) {
           <select value={loc} onChange={(e) => setLoc(e.target.value)} style={selStyle}>
             {locations.map((l) => <option key={l} value={l}>{l === "ALL" ? "All locations" : l}</option>)}
           </select>
+          <button onClick={onFieldCapture} style={{ ...primaryBtn, background: "transparent", color: C.cy, border: `1px solid ${C.cy}` }}>📱 Field capture</button>
           <button onClick={onLog} style={primaryBtn}>+ Log inbound notice</button>
         </div>
       </div>
@@ -399,7 +401,7 @@ function ContingentLiabilityTab({ matters }) {
 }
 
 // ── Log inbound notice modal (deterministic statutory compute) ───────
-function LogNoticeModal({ onClose, onCreate }) {
+function LogNoticeModal({ onClose, onCreate, fieldCapture }) {
   const [issuer, setIssuer] = useState("");
   const [subject, setSubject] = useState("");
   const [type, setType] = useState("S138_NI_ACT");
@@ -453,7 +455,8 @@ function LogNoticeModal({ onClose, onCreate }) {
   return (
     <div onClick={onClose} style={modalScrim}>
       <div onClick={(e) => e.stopPropagation()} style={modalBox}>
-        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 4 }}>Log inbound notice</div>
+        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 4 }}>{fieldCapture ? "📱 Field capture — inbound notice" : "Log inbound notice"}</div>
+        {fieldCapture && <div style={{ fontSize: 11.5, color: C.cy, fontFamily: M, background: `${C.cy}10`, border: `1px solid ${C.cy}44`, borderRadius: 7, padding: "8px 10px", marginBottom: 10 }}>A plant or sales head snapped a photo of an inspector's notice (Weights &amp; Measures, FSSAI, pollution). Paste the text below → AI reads it → it reaches GC triage with a live statutory clock.</div>}
         <div style={{ fontSize: 11.5, color: C.t3, marginBottom: 14 }}>Paste the notice and let AI read it, or fill the fields below. Either way the statutory reply-by clock is computed from the named Indian statute, and dual routing (internal owner + external counsel) is enforced.</div>
 
         <div style={{ border: `1px solid ${C.pp}44`, background: `${C.pp}0c`, borderRadius: 9, padding: "11px 12px", marginBottom: 14 }}>
@@ -602,11 +605,101 @@ function IPEnforcementTab() {
   );
 }
 
+// ── Playbooks (pre-approved response templates + AI tailoring) ───────
+function PlaybooksTab() {
+  const s = playbookStats();
+  const [active, setActive] = useState(null); // playbook being drafted
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+        <Tile label="Pre-approved templates" val={s.templates} col={C.bl} />
+        <Tile label="Avg auto-resolution" val={`${s.avgResolution}%`} sub="routine matters, in-house" col={C.gn} />
+        <Tile label="Est. external-fee saving" val={fmtINR(s.estAnnualSaving)} sub="per year" col={C.em} />
+      </div>
+      <div style={{ fontSize: 12, color: C.t3, marginBottom: 16, maxWidth: "82ch" }}>
+        Junior in-house counsel resolve routine, low-value notices from a <b style={{ color: C.t2 }}>pre-approved template</b> the AI tailors to the specific matter — closing the bulk of consumer complaints and cease-and-desist letters <b style={{ color: C.t2 }}>without an external law firm</b>. The template is the guardrail; a human reviews and sends.
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {RESPONSE_PLAYBOOKS.map((p) => (
+          <div key={p.id} style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "13px 15px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+              <div style={{ minWidth: 260, flex: 1 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 5 }}>
+                  <span style={{ fontSize: 13.5, color: C.t1, fontWeight: 600 }}>{p.title}</span>
+                  <Chip col={p.tier === "Routine" ? C.gn : C.am}>{p.tier}</Chip>
+                  {p.appliesTo.map((t) => <Chip key={t} col={C.tl}>{statutoryWindow(t).label}</Chip>)}
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <div style={{ width: 120, height: 6, background: C.bg, borderRadius: 3, overflow: "hidden" }}>
+                    <div style={{ width: `${Math.round(p.resolutionRate * 100)}%`, height: "100%", background: C.gn }} />
+                  </div>
+                  <span style={{ fontSize: 11, color: C.t3, fontFamily: M }}>{Math.round(p.resolutionRate * 100)}% resolved in-house · approved by {p.approvedBy}</span>
+                </div>
+              </div>
+              <button onClick={() => setActive(p)} style={primaryBtn}>✦ Draft response</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {active && <DraftResponseModal playbook={active} onClose={() => setActive(null)} />}
+    </div>
+  );
+}
+
+function DraftResponseModal({ playbook, onClose }) {
+  const [context, setContext] = useState("");
+  const [draft, setDraft] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [degraded, setDegraded] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function run() {
+    if (context.trim().length < 10) { setErr("Add a line of context about this specific matter."); return; }
+    setDrafting(true); setErr("");
+    try {
+      const r = await fetch("/api/litigation/draft-response", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playbookTitle: playbook.title, playbookBody: playbook.body, context }),
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "Draft failed");
+      setDraft(d.draft); setDegraded(!!d.degraded);
+    } catch (e) { setErr(String(e?.message || e)); } finally { setDrafting(false); }
+  }
+
+  return (
+    <div onClick={onClose} style={modalScrim}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...modalBox, width: "min(760px,100%)" }}>
+        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 2 }}>{playbook.title}</div>
+        <div style={{ fontSize: 11.5, color: C.t3, marginBottom: 14 }}>Pre-approved template · tailored by AI to your matter. Review before sending.</div>
+        <label style={lbl}>Matter context (what happened, names, dates, the specific concern)</label>
+        <textarea value={context} onChange={(e) => setContext(e.target.value)} rows={3} placeholder="e.g. Complainant Mr. R. Rao, consumer complaint NTC-0107 about a warranty claim on a blender; we are willing to offer a replacement on goodwill." style={{ ...inp, resize: "vertical" }} />
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+          <button onClick={run} disabled={drafting} style={{ padding: "8px 14px", background: drafting ? C.s2 : C.pp, color: drafting ? C.t3 : C.bg, border: "none", borderRadius: 7, fontFamily: F, fontSize: 12.5, fontWeight: 600, cursor: drafting ? "default" : "pointer" }}>{drafting ? "Drafting…" : "✦ Draft with AI"}</button>
+          {degraded && <span style={{ fontSize: 11, color: C.am, fontFamily: M }}>template fallback (no model key)</span>}
+        </div>
+        {err && <div style={{ color: "#f87171", fontSize: 12.5, marginBottom: 10 }}>{err}</div>}
+        {draft && (
+          <>
+            <label style={lbl}>Draft response (editable)</label>
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={12} style={{ ...inp, resize: "vertical", fontFamily: SR, fontSize: 13, lineHeight: 1.6 }} />
+          </>
+        )}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 4 }}>
+          <button onClick={onClose} style={ghostBtn}>Close</button>
+          {draft && <button onClick={() => { navigator.clipboard?.writeText(draft); }} style={primaryBtn}>Copy</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── shell ────────────────────────────────────────────────────────────
 const TABS = [
   { id: "portfolio", label: "Portfolio & Hearings" },
   { id: "notices", label: "Inbound Notices" },
   { id: "ip", label: "IP Enforcement" },
+  { id: "playbooks", label: "Playbooks" },
   { id: "audit", label: "Audit · Contingent Liability" },
   { id: "dashboard", label: "GC Dashboard & SEBI Radar" },
 ];
@@ -615,6 +708,7 @@ export function LitigationCommandCenter() {
   const [tab, setTab] = useState("portfolio");
   const [extraNotices, setExtraNotices] = useState([]);
   const [showLog, setShowLog] = useState(false);
+  const [fieldMode, setFieldMode] = useState(false);
   const matters = LITIGATION_MATTERS;
   const notices = useMemo(() => [...extraNotices, ...INBOUND_NOTICES], [extraNotices]);
   const stats = useMemo(() => portfolioStats(matters, notices), [matters, notices]);
@@ -647,12 +741,13 @@ export function LitigationCommandCenter() {
       </div>
 
       {tab === "portfolio" && <PortfolioTab matters={matters} />}
-      {tab === "notices" && <NoticesTab notices={notices} onLog={() => setShowLog(true)} />}
+      {tab === "notices" && <NoticesTab notices={notices} onLog={() => { setFieldMode(false); setShowLog(true); }} onFieldCapture={() => { setFieldMode(true); setShowLog(true); }} />}
       {tab === "ip" && <IPEnforcementTab />}
+      {tab === "playbooks" && <PlaybooksTab />}
       {tab === "audit" && <ContingentLiabilityTab matters={matters} />}
       {tab === "dashboard" && <DashboardTab matters={matters} />}
 
-      {showLog && <LogNoticeModal onClose={() => setShowLog(false)} onCreate={(n) => { setExtraNotices((x) => [n, ...x]); setShowLog(false); setTab("notices"); }} />}
+      {showLog && <LogNoticeModal fieldCapture={fieldMode} onClose={() => setShowLog(false)} onCreate={(n) => { setExtraNotices((x) => [{ ...n, capturedViaMobile: fieldMode || n.capturedViaMobile }, ...x]); setShowLog(false); setTab("notices"); }} />}
     </div>
   );
 }
