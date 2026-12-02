@@ -415,3 +415,79 @@ export function contingentLiability(matters = LITIGATION_MATTERS) {
     contingentDisclosed: sum(possible, "exposure") + (sum(probable, "exposure") - sum(probable, "provisionAmount")),
   };
 }
+
+// ── Court & tribunal data sources (integration status) ───────────────
+// Models the e-Courts / NJDG / tribunal feeds AEGIS syncs. In production
+// this is a CourtDataClient over a commercial aggregator (mock→real, same
+// pattern as the M365 factory). Here it drives the "Sync cause lists"
+// demo action.
+export const COURT_SOURCES = [
+  { id: "ecourts", label: "e-Courts (District)", forums: ["MAGISTRATE", "DCDRC"], status: "connected", coverage: "Cause lists, case status, orders" },
+  { id: "njdg-hc", label: "High Courts / NJDG", forums: ["HIGH_COURT"], status: "connected", coverage: "Cause lists, orders" },
+  { id: "nclt", label: "NCLT / NCLAT", forums: ["NCLT"], status: "connected", coverage: "Cause lists, orders" },
+  { id: "sat", label: "SAT", forums: ["SAT"], status: "connected", coverage: "Daily board" },
+  { id: "consumer", label: "NCDRC / State Commissions", forums: ["NCDRC", "SCDRC"], status: "connected", coverage: "Cause lists" },
+  { id: "tax", label: "CESTAT / ITAT", forums: ["CESTAT"], status: "connected", coverage: "Cause lists, orders" },
+  { id: "cci", label: "CCI", forums: ["CCI"], status: "manual", coverage: "Manual docket (no public API)" },
+];
+
+// Pre-defined "sync deltas" so the demo's "Sync cause lists" surfaces
+// tangible, deterministic updates (a real sync reconciles the aggregator
+// feed against the portfolio). Keyed by matter id.
+export const SYNC_DELTAS = {
+  "m-ibc-01": { newHearingDays: 7, order: { date: "today", kind: "Interim order", summary: "NCLT fixed next date; directed exchange of pleadings." } },
+  "m-sebi-01": { newHearingDays: 2, order: { date: "today", kind: "Daily board", summary: "SAT listed at item 14 for final arguments." } },
+  "m-cci-01": { newHearingDays: 14, order: null },
+  "m-tax-01": { newHearingDays: 19, order: { date: "today", kind: "Order", summary: "CESTAT recorded pre-deposit compliance; rejoinder due." } },
+};
+
+/** One court-data sync pass → the tangible result the demo shows. */
+export function runCourtSync(matters = LITIGATION_MATTERS) {
+  const updatedDates = [];
+  const newOrders = [];
+  for (const m of matters) {
+    const d = SYNC_DELTAS[m.id];
+    if (!d) continue;
+    if (typeof d.newHearingDays === "number") updatedDates.push({ id: m.id, title: m.title, nextHearing: inDays(d.newHearingDays) });
+    if (d.order) newOrders.push({ id: m.id, title: m.title, forum: m.forum, ...d.order });
+  }
+  return { syncedAt: new Date().toISOString(), updatedDates, newOrders, sourcesPolled: COURT_SOURCES.filter((s) => s.status === "connected").length };
+}
+
+// ── IP enforcement & brand protection ────────────────────────────────
+// John Doe / injunction matters, e-commerce takedowns, and raid tracking —
+// the rapid-response surface a consumer brand needs.
+export const IP_ENFORCEMENT = {
+  actions: [
+    { id: "ip-jd-01", kind: "John Doe order", brand: "ProMax", forum: "Delhi High Court", status: "Order obtained", filedAt: inDays(-21), note: "Ex-parte John Doe + Ashok Kumar order against unknown counterfeiters; dynamic injunction covers rogue sites.", exposure: "Brand dilution" },
+    { id: "ip-inj-01", kind: "Injunction", brand: "HerbaPure", forum: "Bombay High Court", status: "Interim granted", filedAt: inDays(-9), note: "Interim injunction restraining a deceptively similar mark; next date for confirmation.", exposure: "Passing-off" },
+    { id: "ip-inj-02", kind: "Injunction (filing)", brand: "ProMax", forum: "Madras High Court", status: "Drafting", filedAt: inDays(-2), note: "Urgent filing against a copycat packaging trade-dress in TN market.", exposure: "Trade dress" },
+  ],
+  takedowns: [
+    { id: "td-01", platform: "Amazon", target: "12 counterfeit 'ProMax' listings", status: "Removed", requestedAt: inDays(-6), resolvedAt: inDays(-4), basis: "Brand Registry + John Doe order" },
+    { id: "td-02", platform: "Flipkart", target: "5 counterfeit listings", status: "Removed", requestedAt: inDays(-5), resolvedAt: inDays(-3), basis: "IP complaint" },
+    { id: "td-03", platform: "Meesho", target: "9 counterfeit listings", status: "In progress", requestedAt: inDays(-1), resolvedAt: null, basis: "John Doe order" },
+    { id: "td-04", platform: "Instagram", target: "Defamatory reel + impersonation handle", status: "Escalated", requestedAt: inDays(-2), resolvedAt: null, basis: "IT Rules 2021 — grievance officer" },
+    { id: "td-05", platform: "YouTube", target: "Misleading 'exposé' video", status: "Counter-noticed", requestedAt: inDays(-8), resolvedAt: null, basis: "Defamation / trademark" },
+  ],
+  raids: [
+    { id: "rd-01", location: "Bhiwandi, MH", status: "Executed", date: inDays(-12), note: "Local commissioner raid; 3,400 counterfeit units seized under the John Doe order.", seized: "3,400 units" },
+    { id: "rd-02", location: "Sivakasi, TN", status: "Scheduled", date: inDays(4), note: "Raid pending with court-appointed commissioner.", seized: "—" },
+  ],
+};
+
+export function ipEnforcementStats() {
+  const td = IP_ENFORCEMENT.takedowns;
+  const removed = td.filter((t) => t.status === "Removed");
+  const avgTurnaround = removed.length
+    ? Math.round(removed.reduce((a, t) => a + (new Date(t.resolvedAt) - new Date(t.requestedAt)) / 86_400_000, 0) / removed.length)
+    : null;
+  return {
+    actions: IP_ENFORCEMENT.actions.length,
+    takedownsTotal: td.length,
+    takedownsRemoved: removed.length,
+    takedownsOpen: td.filter((t) => !t.resolvedAt).length,
+    avgTurnaroundDays: avgTurnaround,
+    raids: IP_ENFORCEMENT.raids.length,
+  };
+}
