@@ -38,6 +38,9 @@ const WINDOWS: Record<string, { days: number; basis: string; label: string }> = 
   ARBITRATION: { days: 30, basis: "Arbitration Act §21 — 30 days to respond to invocation", label: "Arbitration invocation" },
   LABOUR: { days: 15, basis: "ID Act — 15 days to respond", label: "Labour / ID Act notice" },
   SUMMONS: { days: 30, basis: "CPC — written statement within 30 days (ext. to 90)", label: "Court summons" },
+  LEGAL_METROLOGY: { days: 15, basis: "Legal Metrology Act 2009 — reply before compounding/adjudication", label: "Legal Metrology notice" },
+  FSSAI: { days: 15, basis: "FSS Act 2006 — 15 days to reply to improvement/show-cause notice", label: "FSSAI / food-safety notice" },
+  POLLUTION: { days: 15, basis: "Water/Air Act / E(P) Act — 15-day show-cause before direction", label: "Pollution board notice" },
 };
 const TYPES = Object.keys(WINDOWS);
 
@@ -52,6 +55,9 @@ function classifyType(text: string): string {
   if (/consumer (commission|complaint|protection)|ncdrc|scdrc|dcdrc/.test(t)) return "CONSUMER";
   if (/arbitrat|section\s*21|invocation of arbitration/.test(t)) return "ARBITRATION";
   if (/labour|industrial (dispute|tribunal)|conciliation|workman/.test(t)) return "LABOUR";
+  if (/legal metrology|weights?\s*(and|&)?\s*measures|net quantity|pre-?packaged|declaration.*package/.test(t)) return "LEGAL_METROLOGY";
+  if (/fssai|food safety|improvement notice|designated officer|adulterat|labelling/.test(t)) return "FSSAI";
+  if (/pollution|effluent|emission|consent to operate|\bcpcb\b|\bpcb\b|environment(al)? (clearance|protection)/.test(t)) return "POLLUTION";
   if (/summons|written statement|plaint|civil suit/.test(t)) return "SUMMONS";
   if (/cease.?and.?desist|legal notice|demand notice|forthwith|failing which/.test(t)) return "LEGAL_DEMAND";
   return "LEGAL_DEMAND";
@@ -99,7 +105,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     "Map by the issuing statute/forum: cheque dishonour→S138_NI_ACT, GST/DRC-01→GST_SCN,",
     "income-tax 142(1)/143(2)→INCOME_TAX, SEBI/LODR→SEBI_SCN, Competition Commission→CCI,",
     "consumer commission→CONSUMER, arbitration invocation→ARBITRATION, labour/ID Act→LABOUR,",
-    "court summons→SUMMONS, otherwise a pre-litigation demand/cease-and-desist→LEGAL_DEMAND.",
+    "Legal Metrology / weights & measures→LEGAL_METROLOGY, FSSAI / food-safety→FSSAI,",
+    "pollution control board / effluent / emission→POLLUTION, court summons→SUMMONS,",
+    "otherwise a pre-litigation demand/cease-and-desist→LEGAL_DEMAND.",
     "",
     "Return STRICT JSON only:",
     '{"noticeType","issuer","subject","forum","exposureINR"(number, rupees, 0 if none),',
