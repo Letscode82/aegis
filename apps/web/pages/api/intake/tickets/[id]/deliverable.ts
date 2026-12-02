@@ -9,7 +9,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { Permission } from "@aegis/auth";
 import { prisma } from "@aegis/db";
-import { renderAgentDeliverableDocx, deliverableFilename } from "@aegis/documents";
+import { renderAgentDeliverableDocx, deliverableFilename, renderMarkdownDocx } from "@aegis/documents";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JS agent registry, no types
 import { AGENTS_BY_ID } from "@aegis/intake/agents";
 import { requireActor } from "../../../../../lib/matter-actor";
@@ -44,6 +44,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!ticket) return res.status(404).json({ ok: false, error: "Ticket not found" });
   const rec = ticket.recommendations[0];
   if (!rec) return res.status(404).json({ ok: false, error: "No agent recommendation to render yet" });
+
+  // Client-ready variant (?variant=client): render ONLY the drafted instrument
+  // — no AI recommendation / concerns / risks / "DRAFT" banner — so the signed-
+  // off document can go straight to the counterparty.
+  if (req.query.variant === "client") {
+    const draft = (rec.draftedResponse || "").trim();
+    if (!draft) return res.status(404).json({ ok: false, error: "No drafted document to render yet" });
+    const title =
+      draft.split(/\r?\n/).map((s) => s.trim()).find(Boolean)?.slice(0, 90) || ticket.type;
+    const clean = await renderMarkdownDocx({
+      title,
+      markdown: draft,
+      generatedAt: new Date().toISOString(),
+    });
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    res.setHeader("Content-Disposition", `attachment; filename="${ticket.id}-client-ready.docx"`);
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).send(clean);
+  }
 
   const agentMeta = (AGENTS_BY_ID as Record<string, { name?: string }>)[rec.agentId];
   const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
