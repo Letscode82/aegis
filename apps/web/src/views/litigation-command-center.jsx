@@ -319,9 +319,34 @@ function LogNoticeModal({ onClose, onCreate }) {
   const [owner, setOwner] = useState("");
   const [counsel, setCounsel] = useState("");
   const [err, setErr] = useState("");
+  const [paste, setPaste] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [aiNote, setAiNote] = useState(null); // {reasoning, confidence, degraded, explicit}
 
   const w = statutoryWindow(type);
   const replyBy = new Date(new Date(received).getTime() + w.days * 86_400_000).toISOString();
+
+  async function analyze() {
+    if (paste.trim().length < 20) { setErr("Paste the notice text first (a couple of lines)."); return; }
+    setAnalyzing(true); setErr(""); setAiNote(null);
+    try {
+      const r = await fetch("/api/litigation/extract-notice", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: paste }),
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "Extraction failed");
+      const x = d.extracted;
+      if (STATUTORY_WINDOWS[x.noticeType]) setType(x.noticeType);
+      if (x.issuer) setIssuer(x.issuer);
+      if (x.subject) setSubject(x.subject);
+      if (x.receivedDate) setReceived(x.receivedDate);
+      if (x.exposureINR) setExposure(String(x.exposureINR));
+      if (x.suggestedInternalOwner) setOwner(x.suggestedInternalOwner);
+      if (x.suggestedCounsel && !x.suggestedCounsel.includes("Pending")) setCounsel(x.suggestedCounsel);
+      setAiNote({ reasoning: x.reasoning, confidence: x.confidence, degraded: d.degraded, explicit: d.explicitDatesFound || [] });
+    } catch (e) { setErr(String(e?.message || e)); } finally { setAnalyzing(false); }
+  }
 
   function submit() {
     if (!subject.trim()) { setErr("A subject is required."); return; }
@@ -340,7 +365,24 @@ function LogNoticeModal({ onClose, onCreate }) {
     <div onClick={onClose} style={modalScrim}>
       <div onClick={(e) => e.stopPropagation()} style={modalBox}>
         <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 4 }}>Log inbound notice</div>
-        <div style={{ fontSize: 11.5, color: C.t3, marginBottom: 16 }}>Pick the notice type → the statutory reply-by clock is computed from the named Indian statute, and routing to both an internal owner and external counsel is enforced.</div>
+        <div style={{ fontSize: 11.5, color: C.t3, marginBottom: 14 }}>Paste the notice and let AI read it, or fill the fields below. Either way the statutory reply-by clock is computed from the named Indian statute, and dual routing (internal owner + external counsel) is enforced.</div>
+
+        <div style={{ border: `1px solid ${C.pp}44`, background: `${C.pp}0c`, borderRadius: 9, padding: "11px 12px", marginBottom: 14 }}>
+          <label style={{ ...lbl, color: C.pp }}>✦ Paste notice text → extract with AI</label>
+          <textarea value={paste} onChange={(e) => setPaste(e.target.value)} rows={4} placeholder="Paste the body of the inbound notice (e.g. a §138 demand, a GST DRC-01, a SEBI show-cause)…" style={{ ...inp, marginBottom: 8, fontFamily: M, fontSize: 12, resize: "vertical" }} />
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <button onClick={analyze} disabled={analyzing} style={{ padding: "7px 14px", background: analyzing ? C.s2 : C.pp, color: analyzing ? C.t3 : C.bg, border: "none", borderRadius: 7, fontFamily: F, fontSize: 12.5, fontWeight: 600, cursor: analyzing ? "default" : "pointer" }}>{analyzing ? "Reading…" : "✦ Analyze with AI"}</button>
+            {aiNote && (
+              <span style={{ fontSize: 11, color: aiNote.degraded ? C.am : C.gn, fontFamily: M }}>
+                {aiNote.degraded ? "deterministic fallback (no model key)" : `extracted${typeof aiNote.confidence === "number" ? ` · ${Math.round(aiNote.confidence * 100)}% conf` : ""}`}
+              </span>
+            )}
+          </div>
+          {aiNote?.reasoning && <div style={{ fontSize: 11, color: C.t3, marginTop: 7 }}>{aiNote.reasoning}</div>}
+          {aiNote?.explicit?.length > 0 && <div style={{ fontSize: 10.5, color: C.cy, fontFamily: M, marginTop: 5 }}>Explicit date(s) in text (deterministic check): {aiNote.explicit.join(" · ")}</div>}
+          <div style={{ fontSize: 10, color: C.t4, fontFamily: M, marginTop: 7 }}>AI proposes the fields; it never sets the deadline — the reply-by is computed from the statute. Confirm / edit below before tracking.</div>
+        </div>
+
         <label style={lbl}>Notice type</label>
         <select value={type} onChange={(e) => setType(e.target.value)} style={inp}>
           {Object.entries(STATUTORY_WINDOWS).map(([k, v]) => <option key={k} value={k}>{v.label} — {v.days}d</option>)}
