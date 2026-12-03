@@ -38,6 +38,11 @@ function g(o: Record<string, unknown>, keys: string[]): string | null {
   }
   return null;
 }
+/** Normalize a value that may be a string or an array of strings to a joined string. */
+function joinArr(v: unknown): string {
+  if (Array.isArray(v)) return v.filter((x) => x != null && x !== "").map(String).join(", ");
+  return v != null && v !== "" ? String(v) : "";
+}
 
 function normalizeList(raw: unknown): Row[] {
   const top = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -48,13 +53,19 @@ function normalizeList(raw: unknown): Row[] {
   if (!Array.isArray(arr)) return [];
   return arr.slice(0, 50).map((c) => {
     const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
-    const pet = g(o, ["petitioner", "appellant"]); const resp = g(o, ["respondent"]);
+    // eCourts v2 returns petitioners[] / respondents[] arrays.
+    const pet = joinArr(o.petitioners ?? o.petitioner ?? o.appellant);
+    const resp = joinArr(o.respondents ?? o.respondent);
+    const title = pet || resp ? [pet, resp].filter(Boolean).join(" vs ") : (g(o, ["title", "caseTitle", "caseName"]) || null);
+    const status = g(o, ["caseStatus", "status"]);
+    const type = g(o, ["caseType", "type", "caseTypeName"]);
+    const filing = g(o, ["filingDate", "registrationDate", "year", "filingYear"]);
     return {
       cnr: g(o, ["cnr", "cnrNumber"]),
-      title: g(o, ["title", "caseTitle", "caseName"]) || (pet && resp ? `${pet} vs ${resp}` : pet),
-      court: g(o, ["court", "courtName", "establishment", "district", "forum"]),
-      type: g(o, ["type", "caseType", "caseTypeName"]),
-      year: g(o, ["year", "filingYear", "regYear"]),
+      title,
+      court: g(o, ["courtName", "establishment", "district", "court", "forum", "courtCode"]),
+      type: [type, status].filter(Boolean).join(" · ") || null,
+      year: filing ? (filing.match(/\d{4}/)?.[0] ?? filing) : null,
     };
   }).filter((r) => r.cnr || r.title);
 }
