@@ -533,3 +533,73 @@ export function playbookStats() {
     estAnnualSaving: 1_80_00_000,
   };
 }
+
+// ── Counsel spend, budget & invoices (outside-counsel management) ────
+// Per-matter budget vs actual + invoice approval — the operational edge
+// incumbents (Provakil/Legistify/Komlit) lead with. Feeds the Ind AS 37
+// accrual picture. Amounts are illustrative demo data.
+const MATTER_SPEND = {
+  "m-ibc-01": { budget: 85_00_000, billed: 72_00_000, paid: 60_00_000 },
+  "m-sebi-01": { budget: 60_00_000, billed: 71_00_000, paid: 55_00_000 }, // over budget
+  "m-writ-01": { budget: 25_00_000, billed: 18_50_000, paid: 18_50_000 },
+  "m-cci-01": { budget: 90_00_000, billed: 44_00_000, paid: 30_00_000 },
+  "m-tax-01": { budget: 40_00_000, billed: 47_50_000, paid: 40_00_000 }, // over budget
+  "m-arb-01": { budget: 55_00_000, billed: 22_00_000, paid: 12_00_000 },
+  "m-lab-01": { budget: 12_00_000, billed: 9_00_000, paid: 9_00_000 },
+  "m-cons-01": { budget: 8_00_000, billed: 6_50_000, paid: 5_00_000 },
+};
+
+export const INVOICES = [
+  { id: "INV-2041", firm: "Trilegal", matterId: "m-ibc-01", period: "Nov 2026", amountINR: 18_00_000, status: "approved", submitted: inDays(-18) },
+  { id: "INV-2042", firm: "Shardul Amarchand Mangaldas", matterId: "m-sebi-01", period: "Nov 2026", amountINR: 22_00_000, status: "pending", submitted: inDays(-4), flags: ["over-budget"] },
+  { id: "INV-2043", firm: "AZB & Partners", matterId: "m-cci-01", period: "Nov 2026", amountINR: 14_00_000, status: "pending", submitted: inDays(-2) },
+  { id: "INV-2044", firm: "Lakshmikumaran & Sridharan", matterId: "m-tax-01", period: "Oct 2026", amountINR: 9_50_000, status: "pending", submitted: inDays(-6), flags: ["over-budget"] },
+  { id: "INV-2045", firm: "Cyril Amarchand Mangaldas", matterId: "m-writ-01", period: "Oct 2026", amountINR: 7_50_000, status: "approved", submitted: inDays(-25) },
+  { id: "INV-2046", firm: "JSA", matterId: "m-arb-01", period: "Nov 2026", amountINR: 10_00_000, status: "paid", submitted: inDays(-30) },
+  { id: "INV-2047", firm: "Trilegal", matterId: "m-ibc-01", period: "Oct 2026", amountINR: 12_00_000, status: "paid", submitted: inDays(-40) },
+  { id: "INV-2048", firm: "AZB & Partners", matterId: "m-cci-01", period: "Oct 2026", amountINR: 16_00_000, status: "approved", submitted: inDays(-33) },
+];
+
+export function litigationSpend(matters = LITIGATION_MATTERS) {
+  const rows = matters
+    .filter((m) => MATTER_SPEND[m.id])
+    .map((m) => {
+      const s = MATTER_SPEND[m.id];
+      const overrun = s.billed > s.budget;
+      return { id: m.id, title: m.title, firm: m.firmName, ...s, utilization: s.budget ? s.billed / s.budget : 0, overrun, variance: s.budget - s.billed };
+    })
+    .sort((a, b) => b.billed - a.billed);
+  const totalBudget = rows.reduce((a, r) => a + r.budget, 0);
+  const totalBilled = rows.reduce((a, r) => a + r.billed, 0);
+  const totalPaid = rows.reduce((a, r) => a + r.paid, 0);
+  return { rows, totalBudget, totalBilled, totalPaid, overBudget: rows.filter((r) => r.overrun).length, pendingApproval: INVOICES.filter((i) => i.status === "pending").length, pendingValue: INVOICES.filter((i) => i.status === "pending").reduce((a, i) => a + i.amountINR, 0) };
+}
+
+// ── Outside-counsel performance analytics (win-rate, cost, speed) ────
+// Firm-level outcome data — what GCs rationalize panels on. Incumbents
+// advertise this; we add it on top of our responsiveness scorecard.
+const FIRM_OUTCOMES = {
+  "Trilegal": { won: 7, lost: 2, settled: 3, avgDisposalDays: 410, satisfaction: 4.4 },
+  "Shardul Amarchand Mangaldas": { won: 9, lost: 1, settled: 2, avgDisposalDays: 365, satisfaction: 4.6 },
+  "Cyril Amarchand Mangaldas": { won: 6, lost: 3, settled: 4, avgDisposalDays: 450, satisfaction: 4.2 },
+  "AZB & Partners": { won: 8, lost: 2, settled: 1, avgDisposalDays: 520, satisfaction: 4.3 },
+  "Lakshmikumaran & Sridharan": { won: 11, lost: 2, settled: 2, avgDisposalDays: 300, satisfaction: 4.5 },
+  "JSA": { won: 5, lost: 2, settled: 3, avgDisposalDays: 480, satisfaction: 4.1 },
+};
+
+export function counselPerformance(matters = LITIGATION_MATTERS) {
+  const base = counselScorecard(matters);
+  const spend = litigationSpend(matters);
+  const spendByFirm = {};
+  for (const r of spend.rows) spendByFirm[r.firm] = (spendByFirm[r.firm] || 0) + r.billed;
+  return base
+    .filter((f) => FIRM_OUTCOMES[f.firm])
+    .map((f) => {
+      const o = FIRM_OUTCOMES[f.firm];
+      const total = o.won + o.lost + o.settled;
+      const winRate = total ? (o.won + o.settled * 0.5) / total : null;
+      const billed = spendByFirm[f.firm] || 0;
+      return { ...f, won: o.won, lost: o.lost, settled: o.settled, total, winRate, avgDisposalDays: o.avgDisposalDays, satisfaction: o.satisfaction, billed, costPerMatter: f.matters ? Math.round(billed / f.matters) : 0 };
+    })
+    .sort((a, b) => (b.winRate ?? 0) - (a.winRate ?? 0));
+}

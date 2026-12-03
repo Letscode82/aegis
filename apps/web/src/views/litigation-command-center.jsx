@@ -16,6 +16,7 @@
 import { useState, useMemo } from "react";
 import { C, F, M, SR } from "@aegis/ui";
 import { CaseLookup } from "./litigation-case-lookup.jsx";
+import { CounselSpendTab } from "./litigation-counsel-spend.jsx";
 import {
   LITIGATION_MATTERS, INBOUND_NOTICES, STATUTORY_WINDOWS,
   statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
@@ -872,6 +873,7 @@ const TABS = [
   { id: "portfolio", label: "Portfolio & Hearings" },
   { id: "notices", label: "Inbound Notices" },
   { id: "ip", label: "IP Enforcement" },
+  { id: "counsel", label: "Counsel & Spend" },
   { id: "playbooks", label: "Playbooks" },
   { id: "audit", label: "Audit · Contingent Liability" },
   { id: "dashboard", label: "GC Dashboard & SEBI Radar" },
@@ -916,6 +918,7 @@ export function LitigationCommandCenter() {
       {tab === "portfolio" && <PortfolioTab matters={matters} />}
       {tab === "notices" && <NoticesTab notices={notices} onLog={() => { setFieldMode(false); setShowLog(true); }} onFieldCapture={() => { setFieldMode(true); setShowLog(true); }} />}
       {tab === "ip" && <IPEnforcementTab />}
+      {tab === "counsel" && <CounselSpendTab />}
       {tab === "playbooks" && <PlaybooksTab />}
       {tab === "audit" && <ContingentLiabilityTab matters={matters} />}
       {tab === "dashboard" && <DashboardTab matters={matters} />}
