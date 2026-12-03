@@ -9,16 +9,16 @@
  * breaks on stage.
  *
  * Configuration (Vercel → Project → Settings → Environment Variables):
- *   ECOURTS_API_KEY       (required for live) — the API key. Never commit it.
- *   ECOURTS_API_URL       full URL template with a {cnr} placeholder, e.g.
- *                         https://ecourtsindia.com/api/case?cnr={cnr}
- *                         (if it has no {cnr}, the CNR is appended as a query
- *                          param named by ECOURTS_CNR_PARAM, default "cnr").
- *   ECOURTS_AUTH_HEADER   header the key goes in (default "Authorization").
- *   ECOURTS_AUTH_PREFIX   text before the key (default "Bearer "; set to ""
- *                         for x-api-key style).
- *   ECOURTS_CNR_PARAM     query-param name for the CNR when ECOURTS_API_URL
- *                         has no {cnr} (default "cnr").
+ *   ECOURTS_API_KEY   (the ONLY required var) — your eCourts key, which
+ *                     starts with "eci_live_". Never commit it.
+ * The endpoint + auth default to the real ecourtsindia.com Partner API
+ * (GET https://webapi.ecourtsindia.com/api/partner/case/{cnr},
+ *  Authorization: Bearer <key>), so setting the key alone goes live.
+ * Overridable if the vendor changes paths:
+ *   ECOURTS_API_URL       full URL template with a {cnr} placeholder.
+ *   ECOURTS_AUTH_HEADER   default "Authorization".
+ *   ECOURTS_AUTH_PREFIX   default "Bearer " (set "" for x-api-key style).
+ *   ECOURTS_CNR_PARAM     query-param name when the URL has no {cnr}.
  *
  * Gated intake:read_all_tickets.
  */
@@ -62,13 +62,16 @@ function normalize(cnr: string, raw: unknown): Normalized {
         return { date: String(pick(oo, ["date", "orderDate", "judgmentDate"]) ?? ""), summary: String(pick(oo, ["summary", "title", "description", "order"]) ?? "") };
       })
     : [];
+  const petitioner = pick(b, ["petitioner", "petitionerName", "appellant"]) as string | null;
+  const respondent = pick(b, ["respondent", "respondentName"]) as string | null;
+  const partiesCombined = petitioner && respondent ? `${petitioner} vs ${respondent}` : null;
   return {
     cnr,
-    title: (pick(b, ["title", "caseTitle", "caseName", "petitioner"]) as string) ?? null,
-    court: (pick(b, ["court", "courtName", "establishment", "forum", "bench"]) as string) ?? null,
-    stage: (pick(b, ["stage", "caseStage", "status", "caseStatus"]) as string) ?? null,
-    nextHearing: (pick(b, ["nextHearing", "nextHearingDate", "nextDate", "hearingDate"]) as string) ?? null,
-    parties: (pick(b, ["parties", "partyName", "petitionerRespondent"]) as string) ?? null,
+    title: (pick(b, ["title", "caseTitle", "caseName"]) as string) ?? partiesCombined ?? petitioner ?? null,
+    court: (pick(b, ["court", "courtName", "courtComplex", "establishment", "establishmentName", "forum", "bench", "district"]) as string) ?? null,
+    stage: (pick(b, ["stage", "caseStage", "stageOfCase", "status", "caseStatus", "caseStatusText", "purpose"]) as string) ?? null,
+    nextHearing: (pick(b, ["nextHearing", "nextHearingDate", "nextDate", "nextListingDate", "hearingDate"]) as string) ?? null,
+    parties: (pick(b, ["parties", "partyName", "petitionerRespondent"]) as string) ?? partiesCombined ?? null,
     orders,
   };
 }
@@ -98,19 +101,22 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (!cnr) return res.status(400).json({ ok: false, error: "Provide a CNR number." });
 
   const key = process.env.ECOURTS_API_KEY;
-  const urlTmpl = process.env.ECOURTS_API_URL;
+  // Defaults to the real ecourtsindia.com Partner API so the key alone goes live.
+  const urlTmpl = process.env.ECOURTS_API_URL || "https://webapi.ecourtsindia.com/api/partner/case/{cnr}";
 
-  // Not configured → safe demo fallback (so the demo always shows something).
-  if (!key || !urlTmpl) {
+  // No key → safe demo fallback (so the demo always shows something).
+  if (!key) {
     return res.status(200).json({ ok: true, source: "demo", configured: false, result: demoMatch(cnr) });
   }
 
   const authHeader = process.env.ECOURTS_AUTH_HEADER || "Authorization";
   const authPrefix = process.env.ECOURTS_AUTH_PREFIX ?? "Bearer ";
   const cnrParam = process.env.ECOURTS_CNR_PARAM || "cnr";
+  // The Partner API path uses the bare 16-char CNR (no hyphens/spaces).
+  const apiCnr = cnr.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   const url = urlTmpl.includes("{cnr}")
-    ? urlTmpl.replace("{cnr}", encodeURIComponent(cnr))
-    : `${urlTmpl}${urlTmpl.includes("?") ? "&" : "?"}${cnrParam}=${encodeURIComponent(cnr)}`;
+    ? urlTmpl.replace("{cnr}", encodeURIComponent(apiCnr))
+    : `${urlTmpl}${urlTmpl.includes("?") ? "&" : "?"}${cnrParam}=${encodeURIComponent(apiCnr)}`;
 
   try {
     const r = await fetch(url, {
