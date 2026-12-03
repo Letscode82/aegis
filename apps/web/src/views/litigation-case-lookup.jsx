@@ -22,6 +22,9 @@ const inp = { padding: "8px 11px", background: C.bg, border: `1px solid ${C.br}`
 const btn = (bg, fg) => ({ padding: "8px 14px", background: bg, color: fg, border: bg === "transparent" ? `1px solid ${fg}` : "none", borderRadius: 7, fontFamily: F, fontSize: 12.5, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" });
 const lbl = { fontSize: 10, fontFamily: M, color: C.t3, letterSpacing: .6, textTransform: "uppercase", marginBottom: 5, display: "block" };
 const MAT_COL = { material: C.rd, watch: C.am, immaterial: C.t4 };
+// Session cache of fetched court records, keyed by CNR — avoids re-charging
+// eCourts credits when a case is re-opened.
+const CNR_CACHE = new Map();
 
 function Chip({ children, col, onClick, active }) {
   return <span onClick={onClick} style={{ cursor: onClick ? "pointer" : "default", display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 20, fontSize: 11.5, fontFamily: M, color: active ? C.bg : (col || C.t2), background: active ? (col || C.tl) : `${(col || C.t3)}14`, border: `1px solid ${(col || C.t3)}${active ? "" : "55"}`, fontWeight: active ? 700 : 400 }}>{children}</span>;
@@ -167,25 +170,33 @@ function CaseDetail({ detail, onClose }) {
   const [d, setD] = useState(detail);
   const [fetching, setFetching] = useState(false);
   const [enr, setEnr] = useState(null);
+  const [orderView, setOrderView] = useState(null);
   const r = d.result || {};
   const live = d.source === "live";
 
-  // If opened from a search row, fetch the full eCourts detail once.
+  // If opened from a search row, fetch the full eCourts detail once — cached
+  // per CNR for the session so re-opening a case never re-charges credits.
   useEffect(() => {
-    if (!detail.needsFetch || !detail.result?.cnr) return;
+    const cnr = detail.needsFetch && detail.result?.cnr;
+    if (!cnr) return;
+    if (CNR_CACHE.has(cnr)) { setD({ ...CNR_CACHE.get(cnr), source: "live" }); return; }
     let alive = true;
     setFetching(true);
     (async () => {
       try {
-        const resp = await fetch(`/api/litigation/cnr-lookup?cnr=${encodeURIComponent(detail.result.cnr)}`);
+        const resp = await fetch(`/api/litigation/cnr-lookup?cnr=${encodeURIComponent(cnr)}`);
         const j = await resp.json();
-        if (alive && j.ok) setD(j);
+        if (j.ok) { CNR_CACHE.set(cnr, j); if (alive) setD(j); }
       } catch { /* keep the summary row */ } finally { if (alive) setFetching(false); }
     })();
     return () => { alive = false; };
   }, [detail]);
 
-  const courtRows = [["Case", r.title], ["Court", r.court], ["Stage", r.stage], ["Next hearing", r.nextHearing ? fmtDate(r.nextHearing) : null], ["Parties", r.parties]].filter(([, v]) => v);
+  const courtRows = [
+    ["Parties", r.parties || r.title], ["Court", r.court], ["Type", r.caseType],
+    ["Stage", r.stage], ["Next hearing", r.nextHearing ? fmtDate(r.nextHearing) : null],
+    ["Filed", r.filedAt ? fmtDate(r.filedAt) : null],
+  ].filter(([, v]) => v);
 
   return (
     <div style={{ marginTop: 14, borderTop: `2px solid ${C.tl}`, paddingTop: 14 }}>
@@ -207,11 +218,20 @@ function CaseDetail({ detail, onClose }) {
               <span style={{ fontSize: 10.5, fontFamily: M, color: C.t3, minWidth: 100, textTransform: "uppercase", letterSpacing: .4 }}>{k}</span>
               <span style={{ fontSize: 12.5, color: C.t1 }}>{v}</span>
             </div>
-          )) : <div style={{ fontSize: 12, color: C.t3 }}>Metadata loading…</div>}
+          )) : <div style={{ fontSize: 12, color: C.t3 }}>{fetching ? "Loading court record…" : "No court-record fields returned for this case."}</div>}
           {r.orders?.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 10, fontFamily: M, color: C.t3, textTransform: "uppercase", marginBottom: 4 }}>Orders / judgments</div>
-              {r.orders.map((o, i) => <div key={i} style={{ fontSize: 11.5, color: C.t2 }}><span style={{ fontFamily: M, color: C.cy }}>{o.date}</span> {o.summary}</div>)}
+            <div style={{ marginTop: 10 }}>
+              <div style={{ fontSize: 10, fontFamily: M, color: C.t3, textTransform: "uppercase", marginBottom: 5 }}>Orders &amp; judgments · {r.orders.length}</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 220, overflow: "auto" }}>
+                {r.orders.map((o, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, background: C.bg, border: `1px solid ${C.br}`, borderRadius: 6, padding: "6px 9px" }}>
+                    <span style={{ fontFamily: M, fontSize: 10.5, color: C.cy, minWidth: 74 }}>{o.date ? fmtDate(o.date) : "—"}</span>
+                    <span style={{ fontSize: 11.5, color: C.t2, flex: 1, minWidth: 0 }}>{o.summary || "Order"}</span>
+                    {o.file ? <button onClick={() => setOrderView({ cnr: r.cnr, file: o.file, date: o.date, summary: o.summary })} style={{ ...btn(C.tl, C.bg), padding: "3px 10px", fontSize: 10.5 }}>view</button>
+                      : <span style={{ fontSize: 10, color: C.t4, fontFamily: M }}>no file</span>}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -227,6 +247,57 @@ function CaseDetail({ detail, onClose }) {
         </div>
       </div>
       <div style={{ fontSize: 10.5, color: C.t4, fontFamily: M, marginTop: 12 }}>eCourts provides the court record; it has no claim value or exposure. Those come from your documents — AI proposes, you confirm before saving to the matter.</div>
+      {orderView && <OrderViewer {...orderView} onClose={() => setOrderView(null)} />}
+    </div>
+  );
+}
+
+function OrderViewer({ cnr, file, date, summary, onClose }) {
+  const [state, setState] = useState("loading"); // loading | ok | error
+  const [md, setMd] = useState("");
+  const [pdf, setPdf] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch(`/api/litigation/order-doc?cnr=${encodeURIComponent(cnr)}&file=${encodeURIComponent(file)}`);
+        const j = await r.json();
+        if (!alive) return;
+        if (!j.ok) { setErr(j.error || "Could not fetch the order."); setState("error"); return; }
+        setMd(j.markdown || ""); setPdf(j.pdfBase64 || null); setState("ok");
+      } catch (e) { if (alive) { setErr(String(e?.message || e)); setState("error"); } }
+    })();
+    return () => { alive = false; };
+  }, [cnr, file]);
+  function download() {
+    if (!pdf) return;
+    try {
+      const bin = atob(pdf); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      const a = document.createElement("a"); a.href = url; a.download = `ecourts-${cnr}-${file}`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch { /* ignore */ }
+  }
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "5vh 16px", zIndex: 60, overflowY: "auto" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "min(820px,100%)", background: C.s1, border: `1px solid ${C.br}`, borderRadius: 12, padding: 20, boxSizing: "border-box" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
+          <div style={{ fontFamily: SR, fontSize: 16, fontWeight: 600 }}>Court order · {date ? fmtDate(date) : file}</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {pdf && <button onClick={download} style={{ ...btn(C.tl, C.bg), padding: "6px 12px", fontSize: 11.5 }}>⬇ Download PDF</button>}
+            <button onClick={onClose} style={{ ...btn("transparent", C.t3), padding: "6px 12px", fontSize: 11.5 }}>Close</button>
+          </div>
+        </div>
+        <div style={{ fontSize: 11, color: C.t4, fontFamily: M, marginBottom: 12 }}>{summary || "Certified true copy from eCourts"} · {cnr}</div>
+        {state === "loading" && <div style={{ fontSize: 12.5, color: C.t3, padding: "20px 0" }}>Fetching the certified copy from the court server… (can take 10–60s)</div>}
+        {state === "error" && <div style={{ fontSize: 12.5, color: C.rd, padding: "12px 0" }}>{err}</div>}
+        {state === "ok" && (
+          md ? <div style={{ maxHeight: "62vh", overflow: "auto", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 8, padding: "14px 18px", fontFamily: SR, fontSize: 13, lineHeight: 1.6, color: C.t1, whiteSpace: "pre-wrap" }}>{md}</div>
+            : <div style={{ fontSize: 12.5, color: C.t3, padding: "12px 0" }}>Text extraction wasn&apos;t available for this order{pdf ? " — download the PDF above." : "."}</div>
+        )}
+      </div>
     </div>
   );
 }

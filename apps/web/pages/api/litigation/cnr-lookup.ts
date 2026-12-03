@@ -31,60 +31,74 @@ import { LITIGATION_MATTERS } from "../../../src/data/litigation-india.js";
 
 export const config = { maxDuration: 30 };
 
+type OrderRef = { date?: string; summary?: string; file?: string };
 type Normalized = {
   cnr: string; title: string | null; court: string | null; stage: string | null;
-  nextHearing: string | null; parties: string | null; orders: Array<{ date?: string; summary?: string }>;
+  nextHearing: string | null; parties: string | null; caseType?: string | null;
+  filedAt?: string | null; orders: OrderRef[];
 };
 
-function pick(obj: Record<string, unknown>, keys: string[]): unknown {
-  for (const k of keys) {
-    for (const actual of Object.keys(obj)) {
-      if (actual.toLowerCase().replace(/[_\s-]/g, "") === k.toLowerCase().replace(/[_\s-]/g, "")) {
-        const v = obj[actual];
-        if (v != null && v !== "") return v;
+const S = (v: unknown): string => (v == null ? "" : String(v)).trim();
+const norm = (s: string) => s.toLowerCase().replace(/[_\s-]/g, "");
+
+/** Find the first non-empty value for any of `keys` at ANY depth in the
+ *  response — resilient to how a given court/aggregator nests its fields. */
+function deepFind(obj: unknown, keys: string[], depth = 0): unknown {
+  if (obj == null || typeof obj !== "object" || depth > 7) return undefined;
+  const wanted = keys.map(norm);
+  if (!Array.isArray(obj)) {
+    for (const k of Object.keys(obj as Record<string, unknown>)) {
+      if (wanted.includes(norm(k))) {
+        const v = (obj as Record<string, unknown>)[k];
+        if (v != null && v !== "" && !(Array.isArray(v) && v.length === 0)) return v;
       }
     }
   }
-  return null;
+  const children = Array.isArray(obj) ? obj : Object.values(obj as Record<string, unknown>);
+  for (const v of children) { const r = deepFind(v, keys, depth + 1); if (r !== undefined) return r; }
+  return undefined;
+}
+const asArr = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
+const joinArrish = (v: unknown): string => (Array.isArray(v) ? v.filter((x) => x != null && x !== "").map(String).join(", ") : S(v));
+
+/** Pull the last non-empty petitioner/respondent from businessOnDateEntries. */
+function partyFromEntries(root: unknown, key: string): string {
+  const arr = asArr(deepFind(root, ["businessOnDateEntries"]));
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const v = S(arr[i]?.[key]);
+    if (v && v !== "--") return v;
+  }
+  return "";
 }
 
-const S = (v: unknown): string => (v == null ? "" : String(v));
-
-/** Normalize the eCourts Case Detail response. The real shape nests the case
- *  under data.courtCaseData; parties live in businessOnDateEntries[], the
- *  court in courtName, orders in interimOrders[]/judgmentOrders[]. Falls back
- *  tolerantly for other aggregator shapes; returns raw for final mapping. */
+/** Normalize an eCourts Case Detail response by deep-searching for the fields,
+ *  so it works regardless of whether the case nests under courtCaseData, data,
+ *  result, etc. */
 function normalize(cnr: string, raw: unknown): Normalized {
-  const top = (raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}) as Record<string, unknown>;
-  const data = (top.data && typeof top.data === "object" ? top.data : top) as Record<string, unknown>;
-  const c = (data.courtCaseData && typeof data.courtCaseData === "object" ? data.courtCaseData : (data.result || data.case || data)) as Record<string, unknown>;
+  const petitioner = joinArrish(deepFind(raw, ["petitioners", "petitionerName"])) || partyFromEntries(raw, "petitioner") || S(deepFind(raw, ["petitioner", "appellant"]));
+  const respondent = joinArrish(deepFind(raw, ["respondents", "respondentName"])) || partyFromEntries(raw, "respondent") || S(deepFind(raw, ["respondent"]));
+  const parties = petitioner && respondent ? `${petitioner} vs ${respondent}` : (petitioner || respondent || S(deepFind(raw, ["caseTitle", "title", "parties"])) || "");
 
-  const bode = Array.isArray(c.businessOnDateEntries) ? (c.businessOnDateEntries as Record<string, unknown>[]) : [];
-  const partyRow = [...bode].reverse().find((e) => e && (e.petitioner || e.respondent)) || {};
-  const petitioner = S(partyRow.petitioner || pick(c, ["petitioner", "petitionerName", "appellant"]));
-  const respondent = S(partyRow.respondent || pick(c, ["respondent", "respondentName"]));
-  const parties = petitioner && respondent ? `${petitioner} vs ${respondent}` : (petitioner || respondent || (pick(c, ["parties", "title", "caseTitle"]) as string) || "");
+  const disposal = S(deepFind(raw, ["disposalTypeRaw", "disposalType"]));
+  const purpose = S(deepFind(raw, ["purpose", "stageOfCase", "stage"]));
+  const caseStatus = S(deepFind(raw, ["caseStatus", "status"]));
+  const stage = disposal ? `Disposed — ${disposal}` : (purpose || caseStatus || null);
+  const nextHearing = disposal ? null : (S(deepFind(raw, ["nextHearingDate", "nextHearing", "nextDate", "nextListingDate"])) || null);
 
-  const disposal = S(c.disposalTypeRaw || c.disposalType);
-  const hearings = Array.isArray(c.historyOfCaseHearings) ? (c.historyOfCaseHearings as Record<string, unknown>[]) : [];
-  const lastH = hearings[hearings.length - 1] || {};
-  const nextHearing = disposal ? null : S(partyRow.nextHearingDate || lastH.hearingDate || pick(c, ["nextHearingDate", "nextHearing", "nextDate"])) || null;
-  const stage = disposal ? `Disposed — ${disposal}` : (S(c.purpose || lastH.purposeOfListing || pick(c, ["stage", "caseStage", "status", "caseStatus"])) || null);
-
-  const ordersRaw = [
-    ...(Array.isArray(c.interimOrders) ? (c.interimOrders as Record<string, unknown>[]) : []),
-    ...(Array.isArray(c.judgmentOrders) ? (c.judgmentOrders as Record<string, unknown>[]) : []),
-    ...((Array.isArray(pick(c, ["orders", "judgments", "orderList"])) ? pick(c, ["orders", "judgments", "orderList"]) : []) as Record<string, unknown>[]),
-  ];
-  const orders = ordersRaw.slice(0, 12).map((o) => ({ date: S(o.orderDate || o.date || o.judgmentDate), summary: S(o.description || o.title || o.summary || o.order) }));
+  const orders = [...asArr(deepFind(raw, ["judgmentOrders"])), ...asArr(deepFind(raw, ["interimOrders"])), ...asArr(deepFind(raw, ["orders", "judgments"]))]
+    .slice(0, 25)
+    .map((o) => ({ date: S(o.orderDate || o.date || o.judgmentDate), summary: S(o.description || o.title || o.summary || o.order), file: S(o.orderUrl || o.fileName || o.filename) }))
+    .filter((o) => o.date || o.summary || o.file);
 
   return {
-    cnr: S(data.cnr || top.cnr || cnr) || cnr,
+    cnr: S(deepFind(raw, ["cnr", "cnrNumber"])) || cnr,
     title: parties || null,
-    court: S(c.courtName || pick(c, ["court", "establishment", "establishmentName", "forum", "bench", "district"])) || null,
+    court: S(deepFind(raw, ["courtName", "establishmentName", "establishment"])) || S(deepFind(raw, ["court", "district", "bench", "forum", "courtComplex"])) || null,
     stage,
     nextHearing,
     parties: parties || null,
+    caseType: S(deepFind(raw, ["caseType", "caseTypeSub", "caseTypeName"])) || null,
+    filedAt: S(deepFind(raw, ["filingDate", "registrationDate"])) || null,
     orders,
   };
 }
