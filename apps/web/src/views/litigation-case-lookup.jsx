@@ -118,7 +118,7 @@ function PartyFlow({ onOpen }) {
           {results.rows.length === 0 ? <div style={{ fontSize: 12, color: C.t3 }}>No cases found. Connect the eCourts key to search live records.</div> : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {results.rows.map((row, i) => (
-                <div key={i} onClick={() => row.cnr && onOpen({ result: { cnr: row.cnr, title: row.title, court: row.court, stage: null, nextHearing: null, orders: [] }, source: results.live ? "live" : "demo", needsFetch: true })}
+                <div key={i} onClick={() => row.cnr && onOpen({ result: { cnr: row.cnr, title: row.title, court: row.court, stage: row.type || null, nextHearing: null, orders: [] }, source: results.live ? "live" : "demo", needsFetch: true })}
                   style={{ cursor: row.cnr ? "pointer" : "default", display: "flex", justifyContent: "space-between", gap: 10, background: C.bg, border: `1px solid ${C.br}`, borderRadius: 7, padding: "9px 12px", flexWrap: "wrap" }}>
                   <div style={{ minWidth: 220, flex: 1 }}>
                     <div style={{ fontSize: 12.5, color: C.t1 }}>{row.title || "(untitled case)"}</div>

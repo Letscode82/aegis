@@ -48,30 +48,43 @@ function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   return null;
 }
 
-/** Best-effort normalization — tolerant to field-name variations across
- *  aggregators. Returns the raw too so the exact shape can be mapped later. */
+const S = (v: unknown): string => (v == null ? "" : String(v));
+
+/** Normalize the eCourts Case Detail response. The real shape nests the case
+ *  under data.courtCaseData; parties live in businessOnDateEntries[], the
+ *  court in courtName, orders in interimOrders[]/judgmentOrders[]. Falls back
+ *  tolerantly for other aggregator shapes; returns raw for final mapping. */
 function normalize(cnr: string, raw: unknown): Normalized {
-  const d = (raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}) as Record<string, unknown>;
-  // Many APIs wrap the case under data/result/case.
-  const body = (d.data || d.result || d.case || d.details || d) as Record<string, unknown>;
-  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-  const ordersRaw = (pick(b, ["orders", "interimOrders", "judgments", "orderList"]) as unknown[]) || [];
-  const orders = Array.isArray(ordersRaw)
-    ? ordersRaw.slice(0, 10).map((o) => {
-        const oo = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
-        return { date: String(pick(oo, ["date", "orderDate", "judgmentDate"]) ?? ""), summary: String(pick(oo, ["summary", "title", "description", "order"]) ?? "") };
-      })
-    : [];
-  const petitioner = pick(b, ["petitioner", "petitionerName", "appellant"]) as string | null;
-  const respondent = pick(b, ["respondent", "respondentName"]) as string | null;
-  const partiesCombined = petitioner && respondent ? `${petitioner} vs ${respondent}` : null;
+  const top = (raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}) as Record<string, unknown>;
+  const data = (top.data && typeof top.data === "object" ? top.data : top) as Record<string, unknown>;
+  const c = (data.courtCaseData && typeof data.courtCaseData === "object" ? data.courtCaseData : (data.result || data.case || data)) as Record<string, unknown>;
+
+  const bode = Array.isArray(c.businessOnDateEntries) ? (c.businessOnDateEntries as Record<string, unknown>[]) : [];
+  const partyRow = [...bode].reverse().find((e) => e && (e.petitioner || e.respondent)) || {};
+  const petitioner = S(partyRow.petitioner || pick(c, ["petitioner", "petitionerName", "appellant"]));
+  const respondent = S(partyRow.respondent || pick(c, ["respondent", "respondentName"]));
+  const parties = petitioner && respondent ? `${petitioner} vs ${respondent}` : (petitioner || respondent || (pick(c, ["parties", "title", "caseTitle"]) as string) || "");
+
+  const disposal = S(c.disposalTypeRaw || c.disposalType);
+  const hearings = Array.isArray(c.historyOfCaseHearings) ? (c.historyOfCaseHearings as Record<string, unknown>[]) : [];
+  const lastH = hearings[hearings.length - 1] || {};
+  const nextHearing = disposal ? null : S(partyRow.nextHearingDate || lastH.hearingDate || pick(c, ["nextHearingDate", "nextHearing", "nextDate"])) || null;
+  const stage = disposal ? `Disposed — ${disposal}` : (S(c.purpose || lastH.purposeOfListing || pick(c, ["stage", "caseStage", "status", "caseStatus"])) || null);
+
+  const ordersRaw = [
+    ...(Array.isArray(c.interimOrders) ? (c.interimOrders as Record<string, unknown>[]) : []),
+    ...(Array.isArray(c.judgmentOrders) ? (c.judgmentOrders as Record<string, unknown>[]) : []),
+    ...((Array.isArray(pick(c, ["orders", "judgments", "orderList"])) ? pick(c, ["orders", "judgments", "orderList"]) : []) as Record<string, unknown>[]),
+  ];
+  const orders = ordersRaw.slice(0, 12).map((o) => ({ date: S(o.orderDate || o.date || o.judgmentDate), summary: S(o.description || o.title || o.summary || o.order) }));
+
   return {
-    cnr,
-    title: (pick(b, ["title", "caseTitle", "caseName"]) as string) ?? partiesCombined ?? petitioner ?? null,
-    court: (pick(b, ["court", "courtName", "courtComplex", "establishment", "establishmentName", "forum", "bench", "district"]) as string) ?? null,
-    stage: (pick(b, ["stage", "caseStage", "stageOfCase", "status", "caseStatus", "caseStatusText", "purpose"]) as string) ?? null,
-    nextHearing: (pick(b, ["nextHearing", "nextHearingDate", "nextDate", "nextListingDate", "hearingDate"]) as string) ?? null,
-    parties: (pick(b, ["parties", "partyName", "petitionerRespondent"]) as string) ?? partiesCombined ?? null,
+    cnr: S(data.cnr || top.cnr || cnr) || cnr,
+    title: parties || null,
+    court: S(c.courtName || pick(c, ["court", "establishment", "establishmentName", "forum", "bench", "district"])) || null,
+    stage,
+    nextHearing,
+    parties: parties || null,
     orders,
   };
 }
