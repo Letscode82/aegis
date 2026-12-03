@@ -16,6 +16,7 @@
 import { useState, useEffect } from "react";
 import { C, F, M, SR } from "@aegis/ui";
 import { fmtINR, fmtDate } from "../data/litigation-india.js";
+import { saveTracked, enrichTracked, isTracked } from "../data/tracked-cases.js";
 
 const box = { background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "14px 16px", marginBottom: 14 };
 const inp = { padding: "8px 11px", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 7, color: C.t1, fontFamily: M, fontSize: 12.5, width: "100%", boxSizing: "border-box" };
@@ -166,11 +167,12 @@ function CnrFlow({ onOpen }) {
 }
 
 // ── Case detail + enrichment ─────────────────────────────────────────
-function CaseDetail({ detail, onClose }) {
+export function CaseDetail({ detail, onClose, onTracked }) {
   const [d, setD] = useState(detail);
   const [fetching, setFetching] = useState(false);
-  const [enr, setEnr] = useState(null);
+  const [enr, setEnr] = useState(detail.result?.enrichment || null);
   const [orderView, setOrderView] = useState(null);
+  const [tracked, setTracked] = useState(() => (detail.result?.cnr ? isTracked(detail.result.cnr) : false));
   const r = d.result || {};
   const live = d.source === "live";
 
@@ -192,6 +194,16 @@ function CaseDetail({ detail, onClose }) {
     return () => { alive = false; };
   }, [detail]);
 
+  async function refreshFromEcourts() {
+    const cnr = r.cnr; if (!cnr) return;
+    setFetching(true);
+    try {
+      const resp = await fetch(`/api/litigation/cnr-lookup?cnr=${encodeURIComponent(cnr)}`);
+      const j = await resp.json();
+      if (j.ok) { CNR_CACHE.set(cnr, j); setD(j); if (tracked) { saveTracked(j.result); onTracked?.(); } }
+    } catch { /* keep current */ } finally { setFetching(false); }
+  }
+
   const courtRows = [
     ["Parties", r.parties || r.title], ["Court", r.court], ["Type", r.caseType],
     ["Stage", r.stage], ["Next hearing", r.nextHearing ? fmtDate(r.nextHearing) : null],
@@ -206,7 +218,13 @@ function CaseDetail({ detail, onClose }) {
           <span style={{ fontFamily: M, fontSize: 11, color: C.t4 }}>{r.cnr}</span>
           {fetching && <span style={{ fontSize: 11, color: C.t4, fontFamily: M }}>loading court record…</span>}
         </div>
-        <span onClick={onClose} style={{ ...btn("transparent", C.t3), padding: "4px 10px", fontSize: 11 }}>✕ close</span>
+        <div style={{ display: "flex", gap: 8 }}>
+          {r.cnr && tracked && <button onClick={refreshFromEcourts} disabled={fetching} style={{ ...btn("transparent", C.cy), padding: "4px 10px", fontSize: 11 }}>↻ Refresh</button>}
+          {r.cnr && (tracked
+            ? <span style={{ ...btn("transparent", C.gn), padding: "4px 12px", fontSize: 11, cursor: "default" }}>✓ Tracked</span>
+            : <button onClick={() => { saveTracked(r); if (enr) enrichTracked(r.cnr, enr); setTracked(true); onTracked?.(); }} style={{ ...btn(C.tl, C.bg), padding: "4px 12px", fontSize: 11 }}>+ Track this case</button>)}
+          <span onClick={onClose} style={{ ...btn("transparent", C.t3), padding: "4px 10px", fontSize: 11 }}>✕ close</span>
+        </div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 14 }}>
@@ -240,7 +258,7 @@ function CaseDetail({ detail, onClose }) {
         <div>
           <div style={{ fontSize: 10, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .6, marginBottom: 8 }}>Business facts · your documents + AI</div>
           {!enr ? (
-            <EnrichPanel caseTitle={r.title} court={r.court} stage={r.stage} onDone={setEnr} />
+            <EnrichPanel caseTitle={r.title} court={r.court} stage={r.stage} onDone={(e) => { setEnr(e); if (r.cnr && isTracked(r.cnr)) enrichTracked(r.cnr, e); }} />
           ) : (
             <EnrichResult enr={enr} onRedo={() => setEnr(null)} />
           )}
