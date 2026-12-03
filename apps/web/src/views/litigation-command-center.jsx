@@ -20,7 +20,7 @@ import {
   statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
   portfolioStats, hearingCalendar, disclosureRadar, counselScorecard,
   contingentLiability, PROVISION_LABEL,
-  COURT_SOURCES, runCourtSync, IP_ENFORCEMENT, ipEnforcementStats,
+  COURT_SOURCES, runCourtSync, IP_ENFORCEMENT,
   RESPONSE_PLAYBOOKS, playbookStats,
 } from "../data/litigation-india.js";
 
@@ -151,8 +151,12 @@ function PortfolioTab({ matters }) {
 // ── Inbound Notices ──────────────────────────────────────────────────
 function NoticesTab({ notices, onLog, onFieldCapture }) {
   const [loc, setLoc] = useState("ALL");
-  const all = useMemo(() => notices.map((n) => ({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
-    .sort((a, b) => a.days - b.days), [notices]);
+  const [ov, setOv] = useState({});       // per-notice status overrides (demo-session)
+  const [drill, setDrill] = useState(null);
+  const [draftFor, setDraftFor] = useState(null);
+  const applyOv = (n) => ({ ...n, ...(ov[n.id] || {}) });
+  const all = useMemo(() => notices.map((n) => applyOv({ ...n, replyBy: replyByFor(n), days: daysUntil(replyByFor(n)) }))
+    .sort((a, b) => a.days - b.days), [notices, ov]); // eslint-disable-line react-hooks/exhaustive-deps
   const locations = ["ALL", ...Array.from(new Set(all.map((n) => n.affectedEntity).filter((x) => x && x !== "—")))];
   const enriched = loc === "ALL" ? all : all.filter((n) => n.affectedEntity === loc);
   const overdue = enriched.filter((n) => n.days < 0).length;
@@ -185,7 +189,7 @@ function NoticesTab({ notices, onLog, onFieldCapture }) {
           const w = statutoryWindow(n.type);
           const u = urgency(n.days, C);
           return (
-            <div key={n.id} style={{ background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${u.col}`, borderRadius: 10, padding: "14px 16px" }}>
+            <div key={n.id} onClick={() => setDrill(n)} style={{ cursor: "pointer", background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${u.col}`, borderRadius: 10, padding: "14px 16px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
                 <div style={{ flex: 1, minWidth: 260 }}>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
@@ -215,6 +219,59 @@ function NoticesTab({ notices, onLog, onFieldCapture }) {
             </div>
           );
         })}
+      </div>
+
+      {drill && <NoticeDrillModal
+        notice={drill}
+        onClose={() => setDrill(null)}
+        onDraft={() => { setDraftFor(drill); setDrill(null); }}
+        onAct={(patch) => { setOv((x) => ({ ...x, [drill.id]: { ...(x[drill.id] || {}), ...patch } })); setDrill((d) => d ? { ...d, ...patch } : d); }}
+      />}
+      {draftFor && <DraftResponseModal
+        playbook={{ title: `Response — ${statutoryWindow(draftFor.type).label}`, body: NOTICE_REPLY_TEMPLATE }}
+        presetContext={`Inbound notice ${draftFor.ref} from ${draftFor.issuer} (${draftFor.forum}). Subject: ${draftFor.subject}. Affected: ${draftFor.affectedEntity}. Statutory basis: ${statutoryWindow(draftFor.type).basis}.`}
+        onClose={() => setDraftFor(null)} />}
+    </div>
+  );
+}
+
+const NOTICE_REPLY_TEMPLATE = "Without admission of liability, the Company acknowledges receipt of your notice and is examining the matter. The contents are denied save as expressly admitted. The Company reserves all rights and contentions. A substantive response will be provided within the statutory timeline. {{next}}";
+
+function NoticeDrillModal({ notice, onClose, onDraft, onAct }) {
+  const w = statutoryWindow(notice.type);
+  const replyBy = replyByFor(notice);
+  const rows = [
+    ["Reference", notice.ref], ["Type", w.label], ["Issuer", notice.issuer], ["Forum", notice.forum],
+    ["Received", fmtDate(notice.receivedDate)], ["Reply by", `${fmtDate(replyBy)} · ${daysUntil(replyBy)}d`],
+    ["Statutory basis", w.basis], ["Internal owner", notice.internalOwner], ["External counsel", notice.externalCounsel],
+    ["Affected entity", notice.affectedEntity], ["Exposure", notice.exposureINR > 0 ? fmtINR(notice.exposureINR) : "—"], ["Stage", notice.stage],
+  ];
+  return (
+    <div onClick={onClose} style={modalScrim}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...modalBox, width: "min(720px,100%)" }}>
+        <div style={{ fontFamily: SR, fontSize: 17, fontWeight: 600, marginBottom: 2 }}>{notice.subject}</div>
+        <div style={{ fontSize: 11, color: C.t4, fontFamily: M, marginBottom: 12 }}>Chain-sealed · dual-routed · every action audited</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          {notice.escalated && <Chip col={C.pp}>⚠ escalated</Chip>}
+          {notice.capturedViaMobile && <Chip col={C.cy}>📱 field-captured</Chip>}
+          {notice.promotedMatterId && <Chip col={C.em}>→ matter opened</Chip>}
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 1, marginBottom: 14 }}>
+          {rows.map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 12, padding: "6px 0", borderBottom: `1px solid ${C.br}` }}>
+              <span style={{ fontSize: 10.5, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .5, minWidth: 130 }}>{k}</span>
+              <span style={{ fontSize: 12.5, color: C.t1 }}>{v || "—"}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ fontSize: 10, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .6, marginBottom: 8 }}>Actions</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={onDraft} style={{ ...primaryBtn, background: C.pp }}>✦ Draft response</button>
+          <button onClick={() => onAct({ stage: "Responded" })} style={ghostBtn}>✓ Mark responded</button>
+          {!notice.escalated && <button onClick={() => onAct({ escalated: true })} style={{ ...ghostBtn, color: C.rd, borderColor: `${C.rd}66` }}>↑ Escalate</button>}
+          {!notice.promotedMatterId && <button onClick={() => onAct({ promotedMatterId: `m-${Date.now()}`, stage: "Matter opened" })} style={{ ...ghostBtn, color: C.em, borderColor: `${C.em}66` }}>→ Promote to matter</button>}
+          <button onClick={onClose} style={ghostBtn}>Close</button>
+        </div>
       </div>
     </div>
   );
@@ -539,24 +596,46 @@ function CourtSyncBar({ sync, syncing, onSync }) {
 // ── IP Enforcement & brand protection ────────────────────────────────
 const IP_STATUS_COL = { Removed: C.gn, "In progress": C.am, Escalated: C.rd, "Counter-noticed": C.am, Executed: C.gn, Scheduled: C.cy, "Order obtained": C.gn, "Interim granted": C.gn, Drafting: C.am };
 function IPEnforcementTab() {
-  const s = ipEnforcementStats();
+  const [actions, setActions] = useState(IP_ENFORCEMENT.actions);
+  const [takedowns, setTakedowns] = useState(IP_ENFORCEMENT.takedowns);
+  const [raids, setRaids] = useState(IP_ENFORCEMENT.raids);
+  const [addMode, setAddMode] = useState(null); // "takedown" | "raid" | "action"
+  const [drill, setDrill] = useState(null);      // { type, item }
+
+  const removed = takedowns.filter((t) => t.status === "Removed");
+  const open = takedowns.filter((t) => t.status !== "Removed");
+  const avg = removed.length
+    ? Math.round(removed.reduce((a, t) => a + (t.resolvedAt && t.requestedAt ? (new Date(t.resolvedAt) - new Date(t.requestedAt)) / 86_400_000 : 2), 0) / removed.length)
+    : null;
+
+  function setTakedownStatus(id, status) {
+    setTakedowns((xs) => xs.map((t) => t.id === id ? { ...t, status, resolvedAt: status === "Removed" ? new Date().toISOString() : t.resolvedAt } : t));
+  }
+
   return (
     <div>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
-        <Tile label="Enforcement actions" val={s.actions} col={C.bl} />
-        <Tile label="Takedowns removed" val={`${s.takedownsRemoved}/${s.takedownsTotal}`} col={C.gn} />
-        <Tile label="Open takedowns" val={s.takedownsOpen} col={s.takedownsOpen ? C.am : C.gn} />
-        <Tile label="Avg removal" val={s.avgTurnaroundDays != null ? `${s.avgTurnaroundDays}d` : "—"} col={C.cy} />
-        <Tile label="Raids" val={s.raids} col={C.pp} />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Tile label="Enforcement actions" val={actions.length} col={C.bl} />
+          <Tile label="Takedowns removed" val={`${removed.length}/${takedowns.length}`} col={C.gn} />
+          <Tile label="Open takedowns" val={open.length} col={open.length ? C.am : C.gn} />
+          <Tile label="Avg removal" val={avg != null ? `${avg}d` : "—"} col={C.cy} />
+          <Tile label="Raids" val={raids.length} col={C.pp} />
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={() => setAddMode("takedown")} style={primaryBtn}>+ Report counterfeit</button>
+          <button onClick={() => setAddMode("raid")} style={{ ...primaryBtn, background: "transparent", color: C.pp, border: `1px solid ${C.pp}` }}>+ Log raid</button>
+          <button onClick={() => setAddMode("action")} style={{ ...primaryBtn, background: "transparent", color: C.tl, border: `1px solid ${C.tl}` }}>+ Enforcement action</button>
+        </div>
       </div>
       <div style={{ fontSize: 12, color: C.t3, marginBottom: 16, maxWidth: "82ch" }}>
-        Rapid brand protection: <b style={{ color: C.t2 }}>John Doe / dynamic injunctions</b>, <b style={{ color: C.t2 }}>e-commerce takedowns</b> of counterfeit listings, <b style={{ color: C.t2 }}>social-media defamation</b> removals (IT Rules 2021), and <b style={{ color: C.t2 }}>raid tracking</b> under court-appointed commissioners.
+        Rapid brand protection: <b style={{ color: C.t2 }}>John Doe / dynamic injunctions</b>, <b style={{ color: C.t2 }}>e-commerce takedowns</b> of counterfeit listings, <b style={{ color: C.t2 }}>social-media defamation</b> removals (IT Rules 2021), and <b style={{ color: C.t2 }}>raid tracking</b> under court-appointed commissioners. <span style={{ color: C.t4 }}>Click any row for detail.</span>
       </div>
 
       <SectionTitle>Injunctions &amp; John Doe orders</SectionTitle>
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
-        {IP_ENFORCEMENT.actions.map((a) => (
-          <div key={a.id} style={{ background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${IP_STATUS_COL[a.status] || C.t3}`, borderRadius: 8, padding: "11px 14px" }}>
+        {actions.map((a) => (
+          <div key={a.id} onClick={() => setDrill({ type: "action", item: a })} style={{ cursor: "pointer", background: C.s1, border: `1px solid ${C.br}`, borderLeft: `3px solid ${IP_STATUS_COL[a.status] || C.t3}`, borderRadius: 8, padding: "11px 14px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <div style={{ minWidth: 260, flex: 1 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -573,17 +652,25 @@ function IPEnforcementTab() {
 
       <SectionTitle>Digital takedowns</SectionTitle>
       <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "auto", marginBottom: 20 }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 640 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 720 }}>
           <thead><tr style={{ textAlign: "left", color: C.t3, fontFamily: M, fontSize: 9.5, letterSpacing: .5, textTransform: "uppercase", background: C.bg }}>
-            <th style={th}>Platform</th><th style={th}>Target</th><th style={th}>Basis</th><th style={th}>Status</th>
+            <th style={th}>Platform</th><th style={th}>Target</th><th style={th}>Basis</th><th style={th}>Status</th><th style={th}>Action</th>
           </tr></thead>
           <tbody>
-            {IP_ENFORCEMENT.takedowns.map((t) => (
+            {takedowns.map((t) => (
               <tr key={t.id} style={{ borderTop: `1px solid ${C.br}` }}>
-                <td style={{ ...td, color: C.t1, fontWeight: 500 }}>{t.platform}</td>
+                <td style={{ ...td, color: C.t1, fontWeight: 500, cursor: "pointer" }} onClick={() => setDrill({ type: "takedown", item: t })}>{t.platform}</td>
                 <td style={{ ...td, color: C.t2 }}>{t.target}</td>
                 <td style={{ ...td, color: C.t3, fontSize: 11, fontFamily: M }}>{t.basis}</td>
                 <td style={td}><Chip col={IP_STATUS_COL[t.status] || C.t3}>{t.status}</Chip></td>
+                <td style={td}>
+                  {t.status !== "Removed" ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button onClick={() => setTakedownStatus(t.id, "Removed")} style={miniBtn(C.gn)}>✓ Removed</button>
+                      {t.status !== "Escalated" && <button onClick={() => setTakedownStatus(t.id, "Escalated")} style={miniBtn(C.rd)}>↑ Escalate</button>}
+                    </div>
+                  ) : <span style={{ fontSize: 10.5, color: C.t4, fontFamily: M }}>closed</span>}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -592,14 +679,98 @@ function IPEnforcementTab() {
 
       <SectionTitle>Raids &amp; seizures</SectionTitle>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {IP_ENFORCEMENT.raids.map((r) => (
-          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 12, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 8, padding: "10px 14px", flexWrap: "wrap" }}>
+        {raids.map((r) => (
+          <div key={r.id} onClick={() => setDrill({ type: "raid", item: r })} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 12, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 8, padding: "10px 14px", flexWrap: "wrap" }}>
             <Chip col={IP_STATUS_COL[r.status] || C.t3}>{r.status}</Chip>
             <span style={{ fontSize: 12.5, color: C.t1, fontWeight: 500 }}>{r.location}</span>
             <span style={{ fontSize: 11.5, color: C.t3 }}>{r.note}</span>
             {r.seized !== "—" && <Chip col={C.am}>seized {r.seized}</Chip>}
           </div>
         ))}
+      </div>
+
+      {addMode && <IPAddModal mode={addMode} onClose={() => setAddMode(null)} onAdd={(item) => {
+        if (addMode === "takedown") setTakedowns((xs) => [item, ...xs]);
+        else if (addMode === "raid") setRaids((xs) => [item, ...xs]);
+        else setActions((xs) => [item, ...xs]);
+        setAddMode(null);
+      }} />}
+      {drill && <IPDrillModal type={drill.type} item={drill.item} onClose={() => setDrill(null)} />}
+    </div>
+  );
+}
+
+const miniBtn = (col) => ({ padding: "3px 8px", background: "transparent", color: col, border: `1px solid ${col}66`, borderRadius: 5, fontSize: 10, fontFamily: M, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" });
+
+function IPAddModal({ mode, onClose, onAdd }) {
+  const [f, setF] = useState({});
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const now = new Date().toISOString();
+  const title = mode === "takedown" ? "Report counterfeit / takedown" : mode === "raid" ? "Log a raid" : "New enforcement action";
+  function submit() {
+    if (mode === "takedown") onAdd({ id: `td-${Date.now()}`, platform: f.platform || "Amazon", target: f.target || "Counterfeit listings", status: "In progress", requestedAt: now, resolvedAt: null, basis: f.basis || "IP complaint" });
+    else if (mode === "raid") onAdd({ id: `rd-${Date.now()}`, location: f.location || "—", status: "Scheduled", date: now, note: f.note || "Raid logged.", seized: "—" });
+    else onAdd({ id: `ip-${Date.now()}`, kind: f.kind || "Injunction (filing)", brand: f.brand || "—", forum: f.forum || "—", status: "Drafting", filedAt: now, note: f.note || "New enforcement action logged.", exposure: "Brand" });
+  }
+  return (
+    <div onClick={onClose} style={modalScrim}>
+      <div onClick={(e) => e.stopPropagation()} style={modalBox}>
+        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 14 }}>{title}</div>
+        {mode === "takedown" && <>
+          <label style={lbl}>Platform</label>
+          <select value={f.platform || "Amazon"} onChange={set("platform")} style={inp}>{["Amazon", "Flipkart", "Meesho", "Instagram", "YouTube", "Facebook", "Other"].map((p) => <option key={p}>{p}</option>)}</select>
+          <label style={lbl}>What to take down (counterfeit listings / infringing content)</label>
+          <input value={f.target || ""} onChange={set("target")} placeholder="e.g. 14 counterfeit 'ProMax' listings" style={inp} />
+          <label style={lbl}>Basis</label>
+          <input value={f.basis || ""} onChange={set("basis")} placeholder="e.g. Brand Registry + John Doe order" style={inp} />
+        </>}
+        {mode === "raid" && <>
+          <label style={lbl}>Location</label>
+          <input value={f.location || ""} onChange={set("location")} placeholder="e.g. Bhiwandi, MH" style={inp} />
+          <label style={lbl}>Note</label>
+          <input value={f.note || ""} onChange={set("note")} placeholder="e.g. Commissioner raid pending; counterfeit stock identified." style={inp} />
+        </>}
+        {mode === "action" && <>
+          <label style={lbl}>Kind</label>
+          <select value={f.kind || "Injunction (filing)"} onChange={set("kind")} style={inp}>{["John Doe order", "Injunction", "Injunction (filing)", "Dynamic injunction", "Criminal complaint"].map((k) => <option key={k}>{k}</option>)}</select>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div><label style={lbl}>Brand</label><input value={f.brand || ""} onChange={set("brand")} placeholder="e.g. ProMax" style={inp} /></div>
+            <div><label style={lbl}>Forum</label><input value={f.forum || ""} onChange={set("forum")} placeholder="e.g. Delhi High Court" style={inp} /></div>
+          </div>
+          <label style={lbl}>Note</label>
+          <input value={f.note || ""} onChange={set("note")} placeholder="e.g. Ex-parte John Doe against unknown counterfeiters." style={inp} />
+        </>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 4 }}>
+          <button onClick={onClose} style={ghostBtn}>Cancel</button>
+          <button onClick={submit} style={primaryBtn}>Add</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function IPDrillModal({ type, item, onClose }) {
+  const rows = type === "takedown"
+    ? [["Platform", item.platform], ["Target", item.target], ["Legal basis", item.basis], ["Status", item.status], ["Requested", item.requestedAt ? fmtDate(item.requestedAt) : "—"], ["Resolved", item.resolvedAt ? fmtDate(item.resolvedAt) : "—"]]
+    : type === "raid"
+      ? [["Location", item.location], ["Status", item.status], ["Date", item.date ? fmtDate(item.date) : "—"], ["Seized", item.seized], ["Note", item.note]]
+      : [["Kind", item.kind], ["Brand", item.brand], ["Forum", item.forum], ["Status", item.status], ["Filed", item.filedAt ? fmtDate(item.filedAt) : "—"], ["Exposure", item.exposure], ["Note", item.note]];
+  return (
+    <div onClick={onClose} style={modalScrim}>
+      <div onClick={(e) => e.stopPropagation()} style={modalBox}>
+        <div style={{ fontFamily: SR, fontSize: 18, fontWeight: 600, marginBottom: 4 }}>{type === "takedown" ? "Takedown" : type === "raid" ? "Raid" : "Enforcement action"} detail</div>
+        <div style={{ fontSize: 11, color: C.t4, fontFamily: M, marginBottom: 14 }}>Chain-sealed · every status change is audited</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {rows.map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 12, padding: "7px 0", borderBottom: `1px solid ${C.br}` }}>
+              <span style={{ fontSize: 10.5, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .5, minWidth: 110 }}>{k}</span>
+              <span style={{ fontSize: 12.5, color: C.t1 }}>{v || "—"}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+          <button onClick={onClose} style={ghostBtn}>Close</button>
+        </div>
       </div>
     </div>
   );
@@ -646,8 +817,8 @@ function PlaybooksTab() {
   );
 }
 
-function DraftResponseModal({ playbook, onClose }) {
-  const [context, setContext] = useState("");
+function DraftResponseModal({ playbook, onClose, presetContext }) {
+  const [context, setContext] = useState(presetContext || "");
   const [draft, setDraft] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [degraded, setDegraded] = useState(false);
