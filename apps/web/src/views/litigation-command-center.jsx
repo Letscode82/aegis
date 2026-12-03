@@ -70,6 +70,7 @@ function PortfolioTab({ matters }) {
   return (
     <div>
       <CourtSyncBar sync={sync} syncing={syncing} onSync={doSync} />
+      <CnrLookup />
       {atRisk.length > 0 && (
         <div style={{ background: `${C.rd}12`, border: `1px solid ${C.rd}55`, borderRadius: 10, padding: "12px 16px", marginBottom: 18 }}>
           <div style={{ fontFamily: M, fontSize: 11, letterSpacing: .8, color: C.rd, textTransform: "uppercase", fontWeight: 700, marginBottom: 8 }}>⚠ Limitation / filing deadlines at risk ({atRisk.length})</div>
@@ -556,6 +557,63 @@ function LogNoticeModal({ onClose, onCreate, fieldCapture }) {
           <button onClick={submit} style={primaryBtn}>Track notice</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ── Live CNR lookup (real eCourts aggregator, server-side) ───────────
+function CnrLookup() {
+  const [cnr, setCnr] = useState("");
+  const [res, setRes] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+  async function lookup() {
+    const q = cnr.trim();
+    if (!q) { setErr("Enter a CNR number."); return; }
+    setLoading(true); setErr(""); setRes(null);
+    try {
+      const r = await fetch(`/api/litigation/cnr-lookup?cnr=${encodeURIComponent(q)}`);
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "Lookup failed");
+      setRes(d);
+    } catch (e) { setErr(String(e?.message || e)); } finally { setLoading(false); }
+  }
+  const live = res?.source === "live";
+  const r = res?.result;
+  return (
+    <div style={{ background: C.s1, border: `1px solid ${C.br}`, borderRadius: 10, padding: "12px 14px", marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <span style={{ fontFamily: M, fontSize: 10.5, letterSpacing: .6, color: C.t3, textTransform: "uppercase" }}>🔎 Live CNR lookup</span>
+        <input value={cnr} onChange={(e) => setCnr(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} placeholder="e.g. DLCT01-004512-2026"
+          style={{ flex: 1, minWidth: 220, padding: "7px 10px", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 7, color: C.t1, fontFamily: M, fontSize: 12.5 }} />
+        <button onClick={lookup} disabled={loading} style={{ padding: "7px 14px", background: loading ? C.s2 : C.tl, color: loading ? C.t3 : C.bg, border: "none", borderRadius: 7, fontFamily: F, fontSize: 12, fontWeight: 600, cursor: loading ? "default" : "pointer", whiteSpace: "nowrap" }}>{loading ? "Looking up…" : "Fetch case status"}</button>
+      </div>
+      {err && <div style={{ color: "#f87171", fontSize: 12, marginTop: 8 }}>{err}</div>}
+      {res && (
+        <div style={{ marginTop: 10, borderTop: `1px solid ${C.br}`, paddingTop: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+            <Chip col={live ? C.gn : C.am}>{live ? "● LIVE · eCourts" : "demo data"}</Chip>
+            <span style={{ fontFamily: M, fontSize: 10.5, color: C.t4 }}>{r?.cnr}</span>
+            {!live && res.configured === false && <span style={{ fontSize: 10.5, color: C.t4, fontFamily: M }}>— set ECOURTS_API_KEY to go live</span>}
+          </div>
+          {r?.title || r?.court || r?.stage || r?.nextHearing ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              {[["Case", r.title], ["Court", r.court], ["Stage", r.stage], ["Next hearing", r.nextHearing ? fmtDate(r.nextHearing) : null], ["Parties", r.parties]].filter(([, v]) => v).map(([k, v]) => (
+                <div key={k} style={{ display: "flex", gap: 10, padding: "4px 0" }}>
+                  <span style={{ fontSize: 10.5, fontFamily: M, color: C.t3, textTransform: "uppercase", letterSpacing: .5, minWidth: 100 }}>{k}</span>
+                  <span style={{ fontSize: 12.5, color: C.t1 }}>{v}</span>
+                </div>
+              ))}
+              {r.orders?.length > 0 && (
+                <div style={{ marginTop: 6 }}>
+                  <div style={{ fontSize: 10, fontFamily: M, color: C.t3, textTransform: "uppercase", marginBottom: 4 }}>Orders</div>
+                  {r.orders.map((o, i) => <div key={i} style={{ fontSize: 11.5, color: C.t2 }}><span style={{ fontFamily: M, color: C.cy }}>{o.date}</span> {o.summary}</div>)}
+                </div>
+              )}
+            </div>
+          ) : <div style={{ fontSize: 12, color: C.t3 }}>No case found for that CNR on the feed.</div>}
+        </div>
+      )}
     </div>
   );
 }
