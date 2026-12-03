@@ -1,0 +1,110 @@
+/**
+ * GET /api/litigation/case-search?party=<name>
+ *
+ * Step 2 of party-name search. Calls the eCourts case-search endpoint for a
+ * party name and returns the matching cases (CNR + title + court). The UI
+ * calls this once per confirmed name variation and merges the results.
+ *
+ * Server-side (key from env, never in the browser). Endpoint is env-
+ * configurable and the response is normalized tolerantly; the raw payload is
+ * returned so the exact field mapping can be finalized. Degrades to the
+ * seeded demo matters that match the name, so the workflow always shows
+ * something.
+ *
+ * Config (Vercel env):
+ *   ECOURTS_API_KEY      the key (also used by cnr-lookup).
+ *   ECOURTS_SEARCH_URL   default https://webapi.ecourtsindia.com/api/partner/case-search?query={query}
+ *   ECOURTS_SEARCH_METHOD  "GET" (default) or "POST".
+ *   ECOURTS_SEARCH_PARAM   body/query param name when no {query} placeholder (default "query").
+ *
+ * Gated intake:read_all_tickets.
+ */
+import type { NextApiRequest, NextApiResponse } from "next";
+import { withRequestLog } from "@aegis/observability";
+import { Permission } from "@aegis/auth";
+import { requireActor } from "../../../lib/matter-actor";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- JS data module, no types
+import { LITIGATION_MATTERS } from "../../../src/data/litigation-india.js";
+
+export const config = { maxDuration: 30 };
+
+type Row = { cnr: string | null; title: string | null; court: string | null; type: string | null; year: string | null };
+
+function g(o: Record<string, unknown>, keys: string[]): string | null {
+  for (const k of keys) for (const a of Object.keys(o)) {
+    if (a.toLowerCase().replace(/[_\s-]/g, "") === k.toLowerCase().replace(/[_\s-]/g, "")) {
+      const v = o[a]; if (v != null && v !== "") return String(v);
+    }
+  }
+  return null;
+}
+
+function normalizeList(raw: unknown): Row[] {
+  const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const arr = (d.data || d.results || d.cases || d.items || (Array.isArray(raw) ? raw : [])) as unknown[];
+  if (!Array.isArray(arr)) return [];
+  return arr.slice(0, 50).map((c) => {
+    const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+    const pet = g(o, ["petitioner", "appellant"]); const resp = g(o, ["respondent"]);
+    return {
+      cnr: g(o, ["cnr", "cnrNumber"]),
+      title: g(o, ["title", "caseTitle", "caseName"]) || (pet && resp ? `${pet} vs ${resp}` : pet),
+      court: g(o, ["court", "courtName", "establishment", "district", "forum"]),
+      type: g(o, ["type", "caseType", "caseTypeName"]),
+      year: g(o, ["year", "filingYear", "regYear"]),
+    };
+  }).filter((r) => r.cnr || r.title);
+}
+
+function demoSearch(party: string): Row[] {
+  const q = party.toLowerCase();
+  return (LITIGATION_MATTERS as Array<Record<string, unknown>>)
+    .filter((m) => String(m.title).toLowerCase().includes(q) || String(m.forum).toLowerCase().includes(q) || String(m.businessUnit).toLowerCase().includes(q))
+    .map((m) => ({ cnr: String(m.cnr), title: String(m.title), court: String(m.forum), type: String(m.matterType), year: null }));
+}
+
+async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+  const actor = await requireActor(req, res, Permission.IntakeReadAllTickets);
+  if (!actor) return;
+
+  const party = String(req.query.party ?? "").trim();
+  if (party.length < 2) return res.status(400).json({ ok: false, error: "Enter a party name." });
+
+  const key = process.env.ECOURTS_API_KEY;
+  if (!key) {
+    return res.status(200).json({ ok: true, source: "demo", configured: false, party, results: demoSearch(party) });
+  }
+
+  const method = (process.env.ECOURTS_SEARCH_METHOD || "GET").toUpperCase();
+  const tmpl = process.env.ECOURTS_SEARCH_URL || "https://webapi.ecourtsindia.com/api/partner/case-search?query={query}";
+  const param = process.env.ECOURTS_SEARCH_PARAM || "query";
+  const authHeader = process.env.ECOURTS_AUTH_HEADER || "Authorization";
+  const authPrefix = process.env.ECOURTS_AUTH_PREFIX ?? "Bearer ";
+
+  try {
+    let url = tmpl;
+    const init: RequestInit = { method, headers: { [authHeader]: `${authPrefix}${key}`, Accept: "application/json" }, signal: AbortSignal.timeout(20000) };
+    if (tmpl.includes("{query}")) {
+      url = tmpl.replace("{query}", encodeURIComponent(party));
+    } else if (method === "POST") {
+      (init.headers as Record<string, string>)["Content-Type"] = "application/json";
+      init.body = JSON.stringify({ [param]: party });
+    } else {
+      url = `${tmpl}${tmpl.includes("?") ? "&" : "?"}${param}=${encodeURIComponent(party)}`;
+    }
+    const r = await fetch(url, init);
+    if (!r.ok) {
+      return res.status(200).json({ ok: true, source: "demo", configured: true, upstreamStatus: r.status, party, results: demoSearch(party) });
+    }
+    const raw = await r.json().catch(() => null);
+    return res.status(200).json({ ok: true, source: "live", configured: true, party, results: normalizeList(raw), raw });
+  } catch (err) {
+    return res.status(200).json({ ok: true, source: "demo", configured: true, error: String((err as Error)?.message || err), party, results: demoSearch(party) });
+  }
+}
+
+export default withRequestLog(handler, "/api/litigation/case-search");
