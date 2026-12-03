@@ -98,10 +98,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     const r = await fetch(url, init);
     if (!r.ok) {
-      return res.status(200).json({ ok: true, source: "demo", configured: true, upstreamStatus: r.status, party, results: demoSearch(party) });
+      // Surface the upstream error so the exact contract issue is visible.
+      const upstreamBody = await r.text().catch(() => "");
+      return res.status(200).json({ ok: true, source: "demo", configured: true, upstreamStatus: r.status, upstreamUrl: url.replace(/(Bearer\s+)[^&\s]+/i, "$1***"), upstreamBody: upstreamBody.slice(0, 600), party, results: demoSearch(party) });
     }
     const raw = await r.json().catch(() => null);
-    return res.status(200).json({ ok: true, source: "live", configured: true, party, results: normalizeList(raw), raw });
+    const results = normalizeList(raw);
+    // If the call succeeded but nothing parsed, return the raw so the shape can be mapped.
+    return res.status(200).json({ ok: true, source: "live", configured: true, party, results, raw: results.length === 0 ? raw : undefined });
   } catch (err) {
     return res.status(200).json({ ok: true, source: "demo", configured: true, error: String((err as Error)?.message || err), party, results: demoSearch(party) });
   }
