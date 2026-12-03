@@ -13,7 +13,7 @@
  *
  * Config (Vercel env):
  *   ECOURTS_API_KEY      the key (also used by cnr-lookup).
- *   ECOURTS_SEARCH_URL   default https://webapi.ecourtsindia.com/api/partner/case-search?query={query}
+ *   ECOURTS_SEARCH_URL   default https://webapi.ecourtsindia.com/api/partner/v2/search?query={query}
  *   ECOURTS_SEARCH_METHOD  "GET" (default) or "POST".
  *   ECOURTS_SEARCH_PARAM   body/query param name when no {query} placeholder (default "query").
  *
@@ -40,8 +40,11 @@ function g(o: Record<string, unknown>, keys: string[]): string | null {
 }
 
 function normalizeList(raw: unknown): Row[] {
-  const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const arr = (d.data || d.results || d.cases || d.items || (Array.isArray(raw) ? raw : [])) as unknown[];
+  const top = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  // eCourts v2 wraps the list under data.results (data is an object, not an array).
+  const data = (top.data && typeof top.data === "object" ? top.data : top) as Record<string, unknown>;
+  const arr = (data.results || top.results || data.cases || top.cases || data.items
+    || (Array.isArray(top.data) ? top.data : Array.isArray(raw) ? raw : [])) as unknown[];
   if (!Array.isArray(arr)) return [];
   return arr.slice(0, 50).map((c) => {
     const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
@@ -80,7 +83,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   const method = (process.env.ECOURTS_SEARCH_METHOD || "GET").toUpperCase();
-  const tmpl = process.env.ECOURTS_SEARCH_URL || "https://webapi.ecourtsindia.com/api/partner/case-search?query={query}";
+  // eCourts Case Search v2 (recommended): GET /api/partner/v2/search?query=<full-text>.
+  const tmpl = process.env.ECOURTS_SEARCH_URL || "https://webapi.ecourtsindia.com/api/partner/v2/search?query={query}";
   const param = process.env.ECOURTS_SEARCH_PARAM || "query";
   const authHeader = process.env.ECOURTS_AUTH_HEADER || "Authorization";
   const authPrefix = process.env.ECOURTS_AUTH_PREFIX ?? "Bearer ";
