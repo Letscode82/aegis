@@ -35,7 +35,7 @@ type OrderRef = { date?: string; summary?: string; file?: string };
 type Normalized = {
   cnr: string; title: string | null; court: string | null; stage: string | null;
   nextHearing: string | null; parties: string | null; caseType?: string | null;
-  filedAt?: string | null; orders: OrderRef[];
+  filedAt?: string | null; lastMovement?: string | null; disposed?: boolean; orders: OrderRef[];
 };
 
 const S = (v: unknown): string => (v == null ? "" : String(v)).trim();
@@ -85,10 +85,21 @@ function normalize(cnr: string, raw: unknown): Normalized {
   const stage = disposal ? `Disposed — ${disposal}` : (purpose || caseStatus || null);
   const nextHearing = disposal ? null : (S(deepFind(raw, ["nextHearingDate", "nextHearing", "nextDate", "nextListingDate"])) || null);
 
-  const orders = [...asArr(deepFind(raw, ["judgmentOrders"])), ...asArr(deepFind(raw, ["interimOrders"])), ...asArr(deepFind(raw, ["orders", "judgments"]))]
-    .slice(0, 25)
-    .map((o) => ({ date: S(o.orderDate || o.date || o.judgmentDate), summary: S(o.description || o.title || o.summary || o.order), file: S(o.orderUrl || o.fileName || o.filename) }))
-    .filter((o) => o.date || o.summary || o.file);
+  // Orders/judgments — any array whose items look like orders (have an
+  // orderUrl / order date), wherever they live in the response.
+  const orderArrays = [
+    deepFind(raw, ["judgmentOrders"]), deepFind(raw, ["judgementOrders"]), deepFind(raw, ["interimOrders"]),
+    deepFind(raw, ["finalOrders"]), deepFind(raw, ["orders"]), deepFind(raw, ["judgments"]), deepFind(raw, ["orderList"]),
+  ];
+  const orders = orderArrays.flatMap(asArr)
+    .map((o) => ({ date: S(o.orderDate || o.date || o.judgmentDate || o.dateOfOrder), summary: S(o.description || o.title || o.summary || o.order || o.orderType), file: S(o.orderUrl || o.fileName || o.filename || o.url || o.pdf) }))
+    .filter((o) => o.date || o.summary || o.file)
+    .slice(0, 30);
+
+  // Last movement = most recent hearing date in history (for "stale" detection).
+  const hist = asArr(deepFind(raw, ["historyOfCaseHearings", "caseHistory", "hearingHistory"]));
+  const histDates = hist.map((h) => S(h.hearingDate || h.businessOnDate || h.date)).filter(Boolean).sort();
+  const lastMovement = histDates[histDates.length - 1] || nextHearing || null;
 
   return {
     cnr: S(deepFind(raw, ["cnr", "cnrNumber"])) || cnr,
@@ -99,6 +110,8 @@ function normalize(cnr: string, raw: unknown): Normalized {
     parties: parties || null,
     caseType: S(deepFind(raw, ["caseType", "caseTypeSub", "caseTypeName"])) || null,
     filedAt: S(deepFind(raw, ["filingDate", "registrationDate"])) || null,
+    lastMovement,
+    disposed: !!disposal,
     orders,
   };
 }
