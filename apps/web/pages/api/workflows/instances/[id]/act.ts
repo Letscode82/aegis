@@ -19,6 +19,12 @@ import {
 } from "@aegis/workflow";
 import { runLadderAgentForTicket } from "@aegis/intake/agent-run";
 
+// Advancing a ladder onto an AGENT step runs the intake agent inline (e.g. the
+// NDA agent drafting a full document), which can take the better part of a
+// minute on the model — so the function needs a long ceiling, not the short
+// serverless default that would cut the draft off (→ template fallback).
+export const config = { maxDuration: 60 };
+
 const ACTIONS = new Set(["approve", "reject", "send_back", "cancel"]);
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {

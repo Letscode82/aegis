@@ -103,7 +103,7 @@ Write a clearance memo that:
 Respond with ONLY this JSON:
 {"draftedResponse":"clearance memo to the requester, \\n line breaks, 150-230 words","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one-line basis","concerns":["formal registry search + counsel sign-off required","...conflicts/risks"]}`;
 
-      const result = await callClaudeJSON(prompt, { maxTokens: 750 });
+      const result = await callClaudeJSON(prompt, { maxTokens: 750, timeout: 55000 });
       const confidence = typeof result.confidence === "number" ? result.confidence : 0.6;
       // Strong conflict → never auto-send; clean + confident clear → memo can send.
       const suggestedAction = !hasIdentical && screen.status === "clear" && confidence >= 0.8 ? "approve-and-send" : "flag-for-review";

@@ -54,7 +54,7 @@ Draft a warm, professional response that:
 Respond with ONLY this JSON:
 {"draftedResponse":"full response with \\n line breaks","alternativeTone":"one-line TL;DR version","confidence":0.95,"reasoning":"why this answer is correct","concerns":[]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:500});
+      const result=await callClaudeJSON(prompt,{maxTokens:500, timeout: 55000});
       return buildRec(this.id,{
         confidence:result.confidence||0.95,
         suggestedAction:"approve-and-send",

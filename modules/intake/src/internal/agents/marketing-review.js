@@ -73,7 +73,7 @@ Write a review that:
 Respond with ONLY this JSON:
 {"draftedResponse":"review text with \\n line breaks and a claim-by-claim list","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one line on the route + claim posture"}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:900});
+      const result=await callClaudeJSON(prompt,{maxTokens:900, timeout: 55000});
       return buildRec(this.id,{
         confidence:Math.min(typeof result.confidence==="number"?result.confidence:0.7,route==="fast-track"?0.85:0.75),
         suggestedAction:action,

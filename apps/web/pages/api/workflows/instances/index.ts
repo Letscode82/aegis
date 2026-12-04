@@ -22,6 +22,10 @@ import {
 } from "@aegis/workflow";
 import { runLadderAgentForTicket } from "@aegis/intake/agent-run";
 
+// Starting a ladder whose first step is an AGENT runs the intake agent inline
+// (the NDA agent can take ~a minute to draft), so allow the long ceiling.
+export const config = { maxDuration: 60 };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = await getResolvedUser(req, res);
   if (!user) return res.status(401).json({ ok: false, error: "Not authenticated" });

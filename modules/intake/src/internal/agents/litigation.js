@@ -102,7 +102,7 @@ This brief is an EVIDENCE INDEX, not a theory of the case. Litigation intake is 
 Respond with ONLY this JSON:
 {"draftedResponse":"the case brief with the 7 numbered sections, \\n line breaks, 200-300 words","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one-line basis for the tier recommendation","concerns":["...items the attorney must confirm"]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:900});
+      const result=await callClaudeJSON(prompt,{maxTokens:900, timeout: 55000});
       const concerns=[...baseConcerns,...(Array.isArray(result.concerns)?result.concerns:[])];
       return buildRec(this.id,{
         // Litigation intake is always human-reviewed: never auto-send.

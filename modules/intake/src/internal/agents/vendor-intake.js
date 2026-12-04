@@ -80,7 +80,7 @@ Also identify 1-2 concerns the attorney should review before approving — inclu
 Respond with ONLY this JSON:
 {"draftedResponse":"...","alternativeTone":"TL;DR","confidence":0.85,"reasoning":"...","concerns":["..."]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:600});
+      const result=await callClaudeJSON(prompt,{maxTokens:600, timeout: 55000});
       return buildRec(this.id,{
         confidence:result.confidence||0.82,
         suggestedAction:"approve-and-send",

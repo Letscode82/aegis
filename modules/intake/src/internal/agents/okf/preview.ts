@@ -28,11 +28,11 @@ export async function draftKnowledgeItem(
     `Keep the body to 1-3 sentences of practical legal-ops guidance — no preamble. ` +
     `Respond with ONLY this JSON: {"title":"a short title","body":"the guidance"}.`;
   try {
-    const result = await callClaudeJSON(prompt, { maxTokens: 500, timeout: 30000 });
+    const result = await callClaudeJSON(prompt, { maxTokens: 500, timeout: 55000 });
     return { title: String(result.title || instruction).slice(0, 120), body: String(result.body || "") };
   } catch {
     // Plain-text fallback so authoring still works if JSON truncates.
-    const prose = await callClaude(`${prompt}\n\n(Plain text: first line = title, rest = body.)`, { maxTokens: 500, timeout: 30000 });
+    const prose = await callClaude(`${prompt}\n\n(Plain text: first line = title, rest = body.)`, { maxTokens: 500, timeout: 55000 });
     const lines = String(prose || "").trim().split("\n");
     return { title: (lines[0] || instruction).slice(0, 120), body: lines.slice(1).join("\n").trim() };
   }

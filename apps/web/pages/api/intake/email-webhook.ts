@@ -36,6 +36,10 @@ import {
 } from "@aegis/intake/email";
 import { serverTriageRunner } from "@aegis/intake/agent-run";
 
+// Runs an intake agent inline (can take ~a minute on the model) — long ceiling so the draft isn't cut off.
+export const config = { maxDuration: 60 };
+
+
 // Per-instance sliding-window limiter (resets on cold start). 60 inbound
 // messages/min/IP is generous for a real mail gateway and caps abuse.
 const limiter = createRateLimiter({ windowMs: 60_000, max: 60 });
