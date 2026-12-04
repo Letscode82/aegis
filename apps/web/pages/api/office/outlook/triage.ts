@@ -14,6 +14,9 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { ingestInboundEmail, EmailIngestValidationError } from "@aegis/intake/email";
 import { serverTriageRunner } from "@aegis/intake/agent-run";
 
+// Runs an intake agent inline (can take ~a minute on the model) — long ceiling so the draft isn't cut off.
+export const config = { maxDuration: 60 };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");

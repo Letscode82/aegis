@@ -89,7 +89,7 @@ Write:
 Respond with ONLY this JSON:
 {"draftedResponse":"assessment text with \\n line breaks","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one line on rating + posture"}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:800});
+      const result=await callClaudeJSON(prompt,{maxTokens:800, timeout: 55000});
       return buildRec(this.id,{
         confidence:Math.min(typeof result.confidence==="number"?result.confidence:0.7,risk.mustEscalate?0.75:0.85),
         suggestedAction:risk.mustEscalate?"escalate":"flag-for-review",

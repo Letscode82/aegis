@@ -30,7 +30,8 @@ import type { TeamsActivity } from "@aegis/intake/teams-channel";
 import { createRateLimiter } from "@aegis/intake/email";
 import { serverTriageRunner } from "@aegis/intake/agent-run";
 
-export const config = { api: { bodyParser: false } };
+// Runs an intake agent inline (can take ~a minute on the model) — long ceiling so the draft isn't cut off.
+export const config = { maxDuration: 60, api: { bodyParser: false } };
 
 const limiter = createRateLimiter({ windowMs: 60_000, max: 60 });
 

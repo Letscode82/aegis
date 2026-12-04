@@ -90,7 +90,7 @@ Produce a first-pass review that (1) identifies the key clauses and how they com
 Respond with ONLY this JSON (keep draftedResponse to 160-240 words; use \\n for line breaks; do NOT use double-quotes inside the string):
 {"draftedResponse":"review summary to the requester with a bulleted deviations list","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one-line basis","concerns":["attorney sign-off required before execution","...key deviations the attorney must confirm"]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:1800,timeout:45000});
+      const result=await callClaudeJSON(prompt,{maxTokens:1800,timeout:55000});
       const confidence=typeof result.confidence==="number"?result.confidence:0.6;
       // First-pass contract review is advisory — never auto-send unless
       // highly confident and clean; otherwise route for attorney sign-off.
@@ -117,7 +117,7 @@ Respond with ONLY this JSON (keep draftedResponse to 160-240 words; use \\n for 
 ${playbook}
 
 ${context}`;
-        const prose=await callClaude(textPrompt,{maxTokens:1400,timeout:45000});
+        const prose=await callClaude(textPrompt,{maxTokens:1400,timeout:55000});
         const clean=(prose||"").trim();
         if(!clean) throw new Error("Empty plain-text review");
         return buildRec(this.id,{

@@ -91,7 +91,7 @@ Write:
 Respond with ONLY this JSON:
 {"draftedResponse":"SITUATION BRIEF:\\n<brief>\\n\\nPROPOSED ACKNOWLEDGMENT (minimal, rights-reserving):\\n${minimalAck.replace(/\n/g,"\\n")}","alternativeTone":"one-line summary of the notice","confidence":0.0-1.0,"reasoning":"one line on classification + deadline posture"}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:700});
+      const result=await callClaudeJSON(prompt,{maxTokens:700, timeout: 55000});
       return buildRec(this.id,{
         confidence:Math.min(typeof result.confidence==="number"?result.confidence:0.7,mustEscalate?0.75:0.85),
         suggestedAction,

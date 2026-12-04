@@ -154,7 +154,7 @@ export async function runDefinition(ticket, doc, knowledge, deps) {
   const agent = doc.agent;
   const output = agent.output || {};
   const model = agent.model || {};
-  const modelOpts = { maxTokens: model.maxTokens || 1500, timeout: model.timeout || 30000 };
+  const modelOpts = { maxTokens: model.maxTokens || 1500, timeout: model.timeout || 55000 };
   if (model.model) modelOpts.model = model.model;
   if (typeof model.temperature === "number") modelOpts.temperature = model.temperature;
 

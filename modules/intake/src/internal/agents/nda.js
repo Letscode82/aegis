@@ -203,7 +203,10 @@ Write a COMPLETE ${ndaKind} with a title and numbered sections (Purpose, Confide
 Respond with ONLY this JSON:
 {"draftedDocument":"the full NDA text with \\n line breaks","summary":"one line: what you drafted + the prior-NDA check result","confidence":0.92,"concerns":["anything the attorney should weigh, or empty array"]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:3000});
+      // Drafting a full NDA (3000 tokens) can take well over the 30s default,
+      // so give it a real timeout — otherwise it aborts and falls back to the
+      // deterministic template even when the API key is set.
+      const result=await callClaudeJSON(prompt,{maxTokens:3000,timeout:55000});
       draftedResponse=(result.draftedDocument||result.draftedResponse||"").trim();
       if(!draftedResponse||draftedResponse.length<200) throw new Error("model returned no usable NDA document");
       confidence=result.confidence||0.92;

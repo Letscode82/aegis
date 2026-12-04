@@ -101,7 +101,7 @@ This is type-specific first-pass review — attorney sign-off is always required
 Respond with ONLY this JSON (keep draftedResponse to 160-240 words; use \\n for line breaks; do NOT use double-quotes inside the string):
 {"draftedResponse":"review summary to the requester, bulleted issue list with ACCEPT/NEGOTIATE/REJECT bands","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one line naming the playbook + overall posture","concerns":["...issues the attorney must confirm, worst first"]}`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:1800,timeout:45000});
+      const result=await callClaudeJSON(prompt,{maxTokens:1800,timeout:55000});
       const confidence=Math.min(typeof result.confidence==="number"?result.confidence:0.6,mustEscalate?0.75:0.9);
       const concerns=[...selectionConcerns,...(Array.isArray(result.concerns)?result.concerns:[])];
       if(!concerns.some(c=>/sign.?off|attorney/i.test(c))){
@@ -129,7 +129,7 @@ TICKET — ${ticket.from} (${ticket.dept}):
 """
 ${(ticket.desc||"").slice(0,MAX_DOC_CHARS)}
 """`;
-        const prose=await callClaude(textPrompt,{maxTokens:1400,timeout:45000});
+        const prose=await callClaude(textPrompt,{maxTokens:1400,timeout:55000});
         const clean=(prose||"").trim();
         if(!clean) throw new Error("Empty plain-text review");
         return buildRec(this.id,{
