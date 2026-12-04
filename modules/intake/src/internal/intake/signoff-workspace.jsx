@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import { C, F, M, SR } from "@aegis/ui";
-import { diffToSegments, applyAcceptedSuggestions } from "./signoff-redline";
+import { diffToSegments, applySuggestion, applyAcceptedSuggestions } from "./signoff-redline";
 
 // ── Legal sign-off document workspace ────────────────────────────────
 //
@@ -75,7 +75,6 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
   const [showWhy, setShowWhy] = useState({});
 
   const activeSel = sel && sel.text && text.slice(sel.start, sel.end) === sel.text ? sel : null;
-  const nAccepted = suggestions.filter((s) => s.accepted).length;
 
   const askAI = useCallback(async () => {
     const inst = instruction.trim();
@@ -93,18 +92,30 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
       const list = (d.suggestions || []).map((s) => ({ ...s, accepted: true }));
       if (list.length === 0) { setChat((c) => [...c, { role: "ai", content: "No changes needed for that — the document already covers it." }]); return; }
       setSuggestions(list);
-      setChat((c) => [...c, { role: "ai", content: `Proposed ${list.length} change${list.length === 1 ? "" : "s"}${useSel ? " in the selected section" : ""}. Review the cards below — accept or reject each, then Apply.` }]);
+      setChat((c) => [...c, { role: "ai", content: `Proposed ${list.length} change${list.length === 1 ? "" : "s"}${useSel ? " in the selected section" : ""}. Hit ✓ Apply on a card to change the document, or ✕ Dismiss.` }]);
     } catch (e) { setChat((c) => [...c, { role: "ai", content: "⚠ " + String(e.message || e) }]); }
     finally { setAiBusy(false); }
   }, [instruction, text, ticket, sel]);
 
-  const toggleSug = (id) => setSuggestions((ss) => ss.map((s) => (s.id === id ? { ...s, accepted: !s.accepted } : s)));
-  const setAll = (v) => setSuggestions((ss) => ss.map((s) => ({ ...s, accepted: v })));
-  const applyAccepted = useCallback(() => {
-    const { text: next, applied, missed } = applyAcceptedSuggestions(text, suggestions);
-    setText(next); setDirty(true); setSuggestions([]); setSel(null);
-    setChat((c) => [...c, { role: "ai", content: `Applied ${applied} change${applied === 1 ? "" : "s"}${missed.length ? ` · ${missed.length} couldn't be located (the text had changed)` : ""}.` }]);
+  // Apply a single suggestion immediately to the document (clear, one-click).
+  const applyOne = useCallback((s) => {
+    const { text: next, applied } = applySuggestion(text, s.before, s.after);
+    if (applied) {
+      setText(next); setDirty(true); setSel(null);
+      setSuggestions((ss) => ss.filter((x) => x.id !== s.id));
+      setChat((c) => [...c, { role: "ai", content: `✓ Applied — ${s.title}. The document and saved draft now reflect this change.` }]);
+    } else {
+      setChat((c) => [...c, { role: "ai", content: `⚠ Couldn't locate the original text for “${s.title}” — it may already have changed. Edit the document directly, or re-ask.` }]);
+    }
+  }, [text]);
+  const applyAll = useCallback(() => {
+    const all = suggestions.map((s) => ({ ...s, accepted: true }));
+    const { text: next, applied, missed } = applyAcceptedSuggestions(text, all);
+    if (applied) { setText(next); setDirty(true); setSel(null); }
+    setSuggestions([]);
+    setChat((c) => [...c, { role: "ai", content: `Applied ${applied} change${applied === 1 ? "" : "s"}${missed.length ? ` · ${missed.length} couldn't be located` : ""}.` }]);
   }, [text, suggestions]);
+  const dismissOne = (id) => setSuggestions((ss) => ss.filter((s) => s.id !== id));
   const dismissSug = () => { setSuggestions([]); setChat((c) => [...c, { role: "ai", content: "Dismissed those suggestions." }]); };
 
   const onFill = (k, v) => setFill((f) => ({ ...f, [k]: v }));
@@ -119,7 +130,7 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
     setBusy(true); setNote(null);
     try {
       await store.updateTicket(ticket.id, { agentRecommendation: { ...rec, draftedResponse: text, edited: true, editedAt: Date.now() } });
-      setDirty(false); onSaved?.(text); setNote("✓ Saved.");
+      setDirty(false); onSaved?.(text); setNote("✓ Saved — the draft now reflects your edits across the cockpit and downloads.");
       return true;
     } catch (e) { setNote("Couldn't save — " + String(e?.message || e)); return false; }
     finally { setBusy(false); }
@@ -179,7 +190,7 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
                   {activeSel ? `✎ Targeting the selected section (${activeSel.text.length} chars)` : "Select text to target a section — or just ask about the whole document."}
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
-                  {chat.length === 0 && suggestions.length === 0 && <div style={{ fontSize: 11, color: C.t4, fontFamily: F, lineHeight: 1.6 }}>Tell me what to change — e.g. “make the term 3 years”, “add a mutual indemnity cap of $1M”, or <b style={{ color: C.t3 }}>select clause 6</b> and say “soften the non-solicit to 6 months”. I’ll propose changes you accept or reject.</div>}
+                  {chat.length === 0 && suggestions.length === 0 && <div style={{ fontSize: 11, color: C.t4, fontFamily: F, lineHeight: 1.6 }}>Tell me what to change — e.g. “make the term 3 years”, “add a mutual indemnity cap of $1M”, or <b style={{ color: C.t3 }}>select clause 6</b> and say “soften the non-solicit to 6 months”. I’ll propose changes — hit ✓ Apply on each to update the document.</div>}
                   {chat.map((m, i) => (
                     <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "92%", background: m.role === "user" ? C.cy : C.s1, color: m.role === "user" ? C.bg : C.t1, borderRadius: 8, padding: "7px 10px", fontSize: 11.5, fontFamily: F, lineHeight: 1.5 }}>
                       {m.scope === "selection" && <div style={{ fontSize: 8.5, fontFamily: M, letterSpacing: .5, textTransform: "uppercase", opacity: .8, marginBottom: 2 }}>↳ on selected section</div>}
@@ -190,7 +201,7 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
 
                   {/* Suggestion cards */}
                   {suggestions.map((s) => (
-                    <div key={s.id} style={{ border: `1px solid ${s.accepted ? C.cy : C.br}`, borderLeft: `3px solid ${SEV_COLOR[s.severity] || C.t3}`, borderRadius: 6, background: C.s1, padding: 10, opacity: s.accepted ? 1 : 0.6 }}>
+                    <div key={s.id} style={{ border: `1px solid ${C.br}`, borderLeft: `3px solid ${SEV_COLOR[s.severity] || C.t3}`, borderRadius: 6, background: C.s1, padding: 10 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                         <div style={{ fontSize: 11.5, fontFamily: F, color: C.t1, fontWeight: 600, lineHeight: 1.35 }}>{s.title}</div>
                         <span style={{ flexShrink: 0, fontSize: 8, fontFamily: M, letterSpacing: .6, textTransform: "uppercase", fontWeight: 700, color: C.bg, background: SEV_COLOR[s.severity] || C.t3, borderRadius: 3, padding: "2px 6px" }}>{s.severity}</span>
@@ -198,20 +209,19 @@ export function SignoffWorkspace({ ticket, store, onClose, onSaved }) {
                       <div style={{ marginTop: 7 }}><CardRedline before={s.before} after={s.after} /></div>
                       {showWhy[s.id] && <div style={{ fontSize: 10.5, color: C.t2, fontFamily: F, lineHeight: 1.5, marginTop: 7, paddingLeft: 8, borderLeft: `2px solid ${C.br}` }}>{s.rationale}</div>}
                       <div style={{ display: "flex", gap: 7, marginTop: 9, alignItems: "center" }}>
-                        <div onClick={() => toggleSug(s.id)} style={{ ...btn(s.accepted ? C.gn : C.s2, s.accepted ? C.bg : C.t3, s.accepted ? "none" : `1px solid ${C.br}`), padding: "5px 11px" }}>{s.accepted ? "✓ Accepted" : "↩ Rejected"}</div>
-                        {s.rationale && <div onClick={() => setShowWhy((w) => ({ ...w, [s.id]: !w[s.id] }))} style={{ fontSize: 9.5, fontFamily: M, color: C.t3, letterSpacing: .5, textTransform: "uppercase", cursor: "pointer" }}>{showWhy[s.id] ? "Hide" : "Why?"}</div>}
+                        <div onClick={() => applyOne(s)} style={{ ...btn(C.gn, C.bg, "none"), padding: "5px 12px" }}>✓ Apply</div>
+                        <div onClick={() => dismissOne(s.id)} style={{ ...btn("transparent", C.t3, `1px solid ${C.br}`), padding: "5px 11px" }}>✕ Dismiss</div>
+                        {s.rationale && <div onClick={() => setShowWhy((w) => ({ ...w, [s.id]: !w[s.id] }))} style={{ fontSize: 9.5, fontFamily: M, color: C.t3, letterSpacing: .5, textTransform: "uppercase", cursor: "pointer", marginLeft: "auto" }}>{showWhy[s.id] ? "Hide" : "Why?"}</div>}
                       </div>
                     </div>
                   ))}
                 </div>
 
-                {suggestions.length > 0 && (
+                {suggestions.length > 1 && (
                   <div style={{ display: "flex", gap: 7, padding: "9px 14px", borderTop: `1px solid ${C.br}`, alignItems: "center" }}>
-                    <div onClick={() => setAll(true)} style={{ fontSize: 9.5, fontFamily: M, color: C.gn, cursor: "pointer", letterSpacing: .5, textTransform: "uppercase" }}>Accept all</div>
-                    <div onClick={() => setAll(false)} style={{ fontSize: 9.5, fontFamily: M, color: C.t3, cursor: "pointer", letterSpacing: .5, textTransform: "uppercase" }}>Reject all</div>
-                    <div style={{ flex: 1 }} />
-                    <div onClick={dismissSug} style={{ ...btn("transparent", C.t3, `1px solid ${C.br}`), padding: "6px 10px" }}>Dismiss</div>
-                    <div onClick={nAccepted ? applyAccepted : undefined} style={{ ...btn(nAccepted ? C.cy : C.s1, nAccepted ? C.bg : C.t4, nAccepted ? "none" : `1px solid ${C.br}`), padding: "6px 12px" }}>Apply {nAccepted || ""}</div>
+                    <div style={{ flex: 1, fontSize: 9.5, fontFamily: M, color: C.t4 }}>{suggestions.length} suggestions</div>
+                    <div onClick={dismissSug} style={{ ...btn("transparent", C.t3, `1px solid ${C.br}`), padding: "6px 10px" }}>Dismiss all</div>
+                    <div onClick={applyAll} style={{ ...btn(C.cy, C.bg), padding: "6px 12px" }}>✓ Apply all</div>
                   </div>
                 )}
 
