@@ -603,3 +603,46 @@ export function counselPerformance(matters = LITIGATION_MATTERS) {
     })
     .sort((a, b) => (b.winRate ?? 0) - (a.winRate ?? 0));
 }
+
+// ── Live portal monitoring (GST / e-way bill / income-tax / MCA) ─────
+// Automated watchers that poll the government portals and surface a notice
+// the day it lands — the "never miss a notice, even the ones nobody
+// forwarded" layer. Production: a PortalMonitorClient over a GSP (GST
+// Suvidha Provider) / NIC e-way-bill API / income-tax e-Proceedings, on a
+// scheduled worker (same mock→real pattern as eCourts/M365). The detected
+// notices flow into the inbound-notice board with their statutory clocks.
+export const PORTAL_FEEDS = [
+  { id: "gst", label: "GST portal (GSTN)", status: "connected", lastChecked: inDays(0), newCount: 1, scope: "Maharashtra GSTIN 27AABCM••••1Z5", coverage: "Notices, orders, returns status, e-way bills" },
+  { id: "eway", label: "E-way bill system (NIC)", status: "connected", lastChecked: inDays(0), newCount: 1, scope: "All GSTINs", coverage: "E-way bills raised on us" },
+  { id: "incometax", label: "Income-tax e-Proceedings", status: "connected", lastChecked: inDays(0), newCount: 1, scope: "Corporate PAN", coverage: "Notices u/s 142(1)/143(2)/148, intimations" },
+  { id: "mca", label: "MCA / ROC", status: "connected", lastChecked: inDays(-1), newCount: 0, scope: "CIN", coverage: "ROC notices, filing status" },
+  { id: "icegate", label: "ICEGATE (Customs)", status: "manual", lastChecked: null, newCount: 0, scope: "IEC", coverage: "Customs / DRI notices" },
+];
+
+export const GST_PORTAL_NOTICES = [
+  { id: "gstn-asmt10", form: "Form GST ASMT-10", title: "Scrutiny of returns, FY 2025-26", ref: "ZD271126041832K", issued: inDays(-6), amountINR: 1_84_320, reason: "ITC claimed in GSTR-3B is more than GSTR-2B", replyBy: inDays(24), gstin: "Maharashtra", status: "new", owner: "Vikram Shah (Finance)" },
+  { id: "gstn-drc01", form: "Form GST DRC-01", title: "Show-cause — excess ITC availed, FY 2023-24", ref: "ZD271026019044T", issued: inDays(-26), amountINR: 8_90_00_000, reason: "ITC mismatch u/s 16", replyBy: inDays(4), gstin: "Maharashtra", status: "in-progress", owner: "Vikram Shah (Finance)" },
+];
+
+export const INCOME_TAX_NOTICES = [
+  { id: "it-142", form: "Notice u/s 142(1)", title: "Documents for scrutiny assessment, AY 2024-25", ref: "ITBA/AST/142(1)/2026-27", issued: inDays(-1), amountINR: 22_00_00_000, replyBy: inDays(29), status: "new", owner: "Vikram Shah (Finance)" },
+];
+
+export const EWAY_BILLS = [
+  { supplier: "Nimbus Traders Pvt Ltd", number: "HSZ/LRA/6683/473", date: inDays(-4), amountINR: 26_04_364, booked: true },
+  { supplier: "Nimbus Traders Pvt Ltd", number: "FPM/GDV/9428/178", date: inDays(-4), amountINR: 13_06_198, booked: true },
+  { supplier: "Nimbus Traders Pvt Ltd", number: "GUY/LJB/4621/172", date: inDays(-3), amountINR: 45_41_418, booked: false },
+  { supplier: "Apex Logistics", number: "QRT/MNB/1192/805", date: inDays(-2), amountINR: 8_72_050, booked: true },
+  { supplier: "Skyline Distributors", number: "KLD/WSX/3340/661", date: inDays(-1), amountINR: 18_33_900, booked: false },
+];
+
+export function monitoringStats() {
+  const gstDue = GST_PORTAL_NOTICES.concat(INCOME_TAX_NOTICES).filter((n) => { const d = daysUntil(n.replyBy); return d != null && d <= 7; }).length;
+  const newNotices = GST_PORTAL_NOTICES.concat(INCOME_TAX_NOTICES).filter((n) => n.status === "new").length;
+  const unbooked = EWAY_BILLS.filter((b) => !b.booked).length;
+  return {
+    connected: PORTAL_FEEDS.filter((f) => f.status === "connected").length,
+    newNotices, gstDue, unbooked,
+    unbookedValue: EWAY_BILLS.filter((b) => !b.booked).reduce((a, b) => a + b.amountINR, 0),
+  };
+}

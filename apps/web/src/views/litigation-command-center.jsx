@@ -18,6 +18,7 @@ import { C, F, M, SR } from "@aegis/ui";
 import { CaseLookup } from "./litigation-case-lookup.jsx";
 import { CounselSpendTab } from "./litigation-counsel-spend.jsx";
 import { TrackedCasesTab } from "./litigation-tracked.jsx";
+import { LiveMonitoringTab } from "./litigation-monitoring.jsx";
 import {
   LITIGATION_MATTERS, INBOUND_NOTICES, STATUTORY_WINDOWS,
   statutoryWindow, replyByFor, daysUntil, fmtDate, fmtINR, urgency,
@@ -873,6 +874,7 @@ function DraftResponseModal({ playbook, onClose, presetContext }) {
 const TABS = [
   { id: "portfolio", label: "Portfolio & Hearings" },
   { id: "notices", label: "Inbound Notices" },
+  { id: "monitoring", label: "Live Monitoring" },
   { id: "tracked", label: "My Cases" },
   { id: "ip", label: "IP Enforcement" },
   { id: "counsel", label: "Counsel & Spend" },
@@ -919,6 +921,7 @@ export function LitigationCommandCenter() {
 
       {tab === "portfolio" && <PortfolioTab matters={matters} />}
       {tab === "notices" && <NoticesTab notices={notices} onLog={() => { setFieldMode(false); setShowLog(true); }} onFieldCapture={() => { setFieldMode(true); setShowLog(true); }} />}
+      {tab === "monitoring" && <LiveMonitoringTab />}
       {tab === "tracked" && <TrackedCasesTab />}
       {tab === "ip" && <IPEnforcementTab />}
       {tab === "counsel" && <CounselSpendTab />}
