@@ -21,6 +21,8 @@ describe("ONE Legal spine recipes", () => {
       ["A regulator has issued a GST show-cause for ₹8.9 crore — handle it.", "regulatory"],
       ["We're acquiring Zenith Global — kick off due diligence.", "mna"],
       ["A customer wants a copy of all their personal data.", "privacy-access"],
+      ["Someone is selling counterfeit products using our brand.", "ip-enforcement"],
+      ["A competitor is infringing our trademark.", "ip-enforcement"],
     ];
     for (const [text, key] of cases) {
       expect(detectSpineRecipe(text)?.key, text).toBe(key);
