@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { C, F, M, SR, Pill, Dot, Stat, Bar, Card, SH, WorkflowSteps, ApprovalBadge, pc } from "@aegis/ui";
 import { MissionControlBriefing, MatterRiskBadge, buildBriefingContext } from "@aegis/intake";
-import { ContractKeyDatesCard } from "@aegis/contracts/ui";
 import { INTEGRATIONS, ARCH_LAYERS } from "../data/integrations";
 import { CASES } from "../data/cases";
 import { GOVERNANCE as _GOVERNANCE } from "../data/governance";
@@ -11,6 +10,7 @@ import { OCM_FIRMS } from "../data/ocm";
 import { CYBER_INCIDENTS } from "../data/cyber";
 import { TICKERS } from "../data/tickers";
 import { AIOperationsSection } from "./ai-ops/ai-operations-section.jsx";
+import { attentionItems, keyDates, missionStats, relDays, fmtINR as mcINR, MODULE_META } from "../data/mission-control.js";
 
 export function BoardReportView(){
   const[activeSec,setActiveSec]=useState(1);
@@ -613,108 +613,159 @@ function CaseListFilteredView({cases}){
 // ═══════════════════════════════════════════════════════════════════
 // MISSION CONTROL HOME — Aurora hero view
 // ═══════════════════════════════════════════════════════════════════
+// ── Mission Control — sleek opener helpers ───────────────────────────
+const mcGo = (v) => { if (typeof window !== "undefined") window.location.assign("/?view=" + v); };
+const SEV_COLOR = { overdue: C.rd, critical: "#E8793B", soon: C.am, upcoming: C.tl };
+const fmtDateShort = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+function GovChip({ children, color }) {
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 20, border: `1px solid ${(color || C.gn)}44`, background: `${(color || C.gn)}12`, fontSize: 10, fontFamily: M, color: color || C.gn, letterSpacing: .3, whiteSpace: "nowrap" }}>{children}</span>;
+}
+function MCModuleTag({ module }) {
+  const c = (MODULE_META[module] || {}).color || C.t3;
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 9, fontFamily: M, color: c, letterSpacing: .6, textTransform: "uppercase" }}><span style={{ width: 6, height: 6, borderRadius: 2, background: c, display: "inline-block" }} />{module}</span>;
+}
+function DuePill({ days, severity }) {
+  const c = SEV_COLOR[severity] || C.t3;
+  return <span style={{ fontFamily: M, fontSize: 10.5, fontWeight: 700, color: c, letterSpacing: .3, whiteSpace: "nowrap" }}>{relDays(days)}</span>;
+}
+function KpiTile({ label, value, sub, color, onClick }) {
+  return (
+    <div onClick={onClick} style={{ flex: "1 1 150px", minWidth: 138, background: C.cd, border: `1px solid ${C.br}`, borderRadius: 12, padding: "13px 15px", cursor: onClick ? "pointer" : "default", transition: "border-color .12s" }}
+      onMouseEnter={(e) => { if (onClick) e.currentTarget.style.borderColor = `${color || C.em}88`; }}
+      onMouseLeave={(e) => { e.currentTarget.style.borderColor = C.br; }}>
+      <div style={{ fontSize: 26, fontFamily: SR, fontWeight: 400, color: color || C.t1, lineHeight: 1 }}>{value}</div>
+      <div style={{ fontSize: 9.5, fontFamily: M, color: C.t3, letterSpacing: .7, textTransform: "uppercase", marginTop: 6 }}>{label}</div>
+      {sub ? <div style={{ fontSize: 10.5, color: C.rd, marginTop: 2, fontFamily: M }}>{sub}</div> : null}
+    </div>
+  );
+}
+function AttnRow({ item, last }) {
+  const c = SEV_COLOR[item.severity] || C.t3;
+  return (
+    <div onClick={() => mcGo(item.view)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 2px", borderBottom: last ? "none" : `1px solid ${C.br}33`, cursor: "pointer" }}>
+      <div style={{ width: 3, alignSelf: "stretch", background: c, borderRadius: 2, minHeight: 36 }} />
+      <div style={{ minWidth: 88 }}><DuePill days={item.days} severity={item.severity} /></div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12.5, color: C.t1, lineHeight: 1.35, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.kind}: {item.title}</div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 3 }}>
+          <MCModuleTag module={item.module} />
+          <span style={{ fontSize: 10, color: C.t4, fontFamily: M, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.owner}</span>
+        </div>
+      </div>
+      {item.amount ? <div style={{ fontFamily: SR, fontSize: 13, color: item.severity === "overdue" ? C.rd : C.t2, whiteSpace: "nowrap" }}>{mcINR(item.amount)}</div> : null}
+      <span style={{ color: C.t4, fontSize: 14 }}>&rarr;</span>
+    </div>
+  );
+}
+function KeyDateCard({ item }) {
+  const c = (MODULE_META[item.module] || {}).color || C.t3;
+  return (
+    <div onClick={() => mcGo(item.view)} style={{ flex: "0 0 auto", width: 190, background: C.cd, border: `1px solid ${C.br}`, borderLeft: `3px solid ${c}`, borderRadius: 10, padding: "11px 13px", cursor: "pointer" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span style={{ fontFamily: SR, fontSize: 13.5, color: C.t1 }}>{fmtDateShort(item.due)}</span>
+        <DuePill days={item.days} severity={item.severity} />
+      </div>
+      <div style={{ fontSize: 11, color: C.t2, lineHeight: 1.35, marginTop: 7, height: 44, overflow: "hidden" }}>{item.kind}: {item.title}</div>
+      <div style={{ marginTop: 8 }}><MCModuleTag module={item.module} /></div>
+    </div>
+  );
+}
+
 export function MissionControlView(){
   const[tickerIdx,setTickerIdx]=useState(0);
   useEffect(()=>{const t=setInterval(()=>setTickerIdx(i=>(i+1)%TICKERS.length),3500);return()=>clearInterval(t);},[]);
 
-  const _totalExposure=CASES.reduce((a,c)=>a+parseFloat(c.exposure.replace(/[^0-9.]/g,""))||0,0);
-  const _criticalCount=ALL_ALERTS.filter(a=>a.sev==="critical").length;
-  const postureScore=72; // computed enterprise posture
+  const ms=missionStats();
+  const attn=attentionItems(7);
+  const kdates=keyDates().slice(0,18);
+  const postureScore=72; // composite legal posture index
+  const nowLabel=new Date().toLocaleString("en-IN",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 
   const domains=[
-    {name:"Contracts",score:78,n:"124,380",c:C.bl,hot:12},
-    {name:"Matters",score:64,n:CASES.length,c:C.pp,hot:CASES.filter(c=>c.priority==="Critical").length},
-    {name:"Regulatory",score:62,n:"42",c:C.tl,hot:9},
-    {name:"Spend",score:70,n:"$92M",c:C.am,hot:5},
-    {name:"Compliance",score:81,n:"18",c:C.gn,hot:2},
-    {name:"Cyber",score:74,n:"1 active",c:C.rd,hot:1},
-    {name:"Governance",score:88,n:"5 entities",c:C.cy,hot:0},
+    {name:"Litigation",score:58,n:`${ms.liveMatters} active`,c:C.pp,hot:ms.material,view:"litigation"},
+    {name:"Notices",score:62,n:`${ms.noticesDue7+ms.noticesOverdue} live`,c:"#E8793B",hot:ms.noticesOverdue,view:"litigation"},
+    {name:"Contracts",score:78,n:"124,380",c:C.bl,hot:ms.renewals,view:"contracts"},
+    {name:"Spend",score:70,n:"$92M",c:C.am,hot:ms.approvals,view:"spend"},
+    {name:"Privacy",score:81,n:"18 DSARs",c:C.tl,hot:1,view:"privacy"},
+    {name:"Governance",score:88,n:"5 entities",c:C.cy,hot:0,view:"governance"},
+    {name:"Audit",score:100,n:"chain verified",c:C.gn,hot:0,view:"audit-log"},
   ];
 
   return <div>
-    {/* HERO: Eyebrow + posture score */}
-    <div style={{marginBottom:20}}>
-      <div style={{fontSize:10,fontFamily:M,letterSpacing:2.5,color:C.em,textTransform:"uppercase",marginBottom:4}}>GENERAL · COUNSEL · MISSION · CONTROL</div>
-      <div style={{display:"flex",alignItems:"flex-end",gap:24,marginTop:8}}>
-        <div style={{fontSize:72,fontFamily:SR,fontWeight:400,color:C.t1,lineHeight:1}}>{postureScore}<span style={{fontSize:24,color:C.t3}}>/100</span></div>
-        <div style={{paddingBottom:10}}>
-          <div style={{fontSize:15,fontFamily:SR,color:C.t1}}>Enterprise legal posture is <em style={{color:C.em,fontStyle:"italic"}}>materially exposed</em></div>
-          <div style={{fontSize:11,color:C.t3,fontFamily:M,marginTop:4,letterSpacing:.5}}>Composite score across 7 domains · updated {new Date().toLocaleTimeString()}</div>
+    {/* HERO */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,flexWrap:"wrap",marginBottom:12}}>
+      <div style={{fontSize:10,fontFamily:M,letterSpacing:2.5,color:C.em,textTransform:"uppercase",paddingTop:6}}>GENERAL COUNSEL · MISSION CONTROL</div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+        <GovChip color={C.gn}>&#9741; Audit chain verified</GovChip>
+        <GovChip color={C.em}>&#10003; Every AI action human-approved</GovChip>
+      </div>
+    </div>
+    <div style={{display:"flex",alignItems:"flex-end",gap:26,flexWrap:"wrap",marginBottom:4}}>
+      <div style={{fontSize:66,fontFamily:SR,fontWeight:400,color:C.t1,lineHeight:1}}>{postureScore}<span style={{fontSize:22,color:C.t3}}>/100</span></div>
+      <div style={{paddingBottom:8,flex:1,minWidth:300}}>
+        <div style={{fontSize:16,fontFamily:SR,color:C.t1,lineHeight:1.45}}>
+          <strong style={{color:ms.overdue?C.rd:C.am}}>{ms.attention} items</strong> need your attention{ms.overdue?<>, <strong style={{color:C.rd}}>{ms.overdue} overdue</strong></>:null} &middot; <strong>{mcINR(ms.totalExposure)}</strong> in active litigation exposure
         </div>
+        <div style={{fontSize:11,color:C.t3,fontFamily:M,marginTop:5,letterSpacing:.3}}>As of {nowLabel} &middot; {ms.liveMatters} active matters &middot; one brain across 11 modules</div>
       </div>
     </div>
 
-    {/* AI DAILY BRIEFING — auto-loads on first visit per session */}
-    <MissionControlBriefing context={buildBriefingContext({domains,posture:postureScore,alerts:ALL_ALERTS,approvals:ALL_APPROVALS,cases:CASES})}/>
-
-    {/* AI OPERATIONS — agent activity, scorecard, pending review */}
-    <AIOperationsSection/>
-
-    {/* CONTRACT KEY DATES — live renewals / expiries / obligations (CTR-4) */}
-    <ContractKeyDatesCard onOpenContracts={()=>{if(typeof window!=="undefined")window.location.assign("/?view=contracts");}}/>
-
-    {/* LIVE TICKER */}
-    <div style={{background:C.s1,border:`1px solid ${C.br}`,padding:"8px 14px",marginBottom:16,display:"flex",alignItems:"center",gap:12}}>
-      <Dot c={C.em} p/>
-      <span style={{fontFamily:M,fontSize:9.5,color:C.em,letterSpacing:2,textTransform:"uppercase"}}>LIVE</span>
-      <span style={{fontSize:11,color:C.t1,fontFamily:M,flex:1,animation:"fu .5s ease"}} key={tickerIdx}>{TICKERS[tickerIdx]}</span>
+    {/* KPI STRIP (reconciling counts) */}
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",margin:"16px 0 20px"}}>
+      <KpiTile label="Need attention" value={ms.attention} color={ms.attention?C.am:C.gn} onClick={()=>mcGo("litigation")}/>
+      <KpiTile label="Overdue" value={ms.overdue} color={ms.overdue?C.rd:C.gn} onClick={()=>mcGo("litigation")}/>
+      <KpiTile label="Hearings in 7d" value={ms.hearings7} color={ms.hearings7?C.am:C.gn} onClick={()=>mcGo("litigation")}/>
+      <KpiTile label="Statutory replies 7d" value={ms.noticesDue7} sub={ms.noticesOverdue?`${ms.noticesOverdue} overdue`:""} color={ms.noticesDue7?C.am:C.gn} onClick={()=>mcGo("litigation")}/>
+      <KpiTile label="Renewals in 30d" value={ms.renewals} color={ms.renewals?C.am:C.gn} onClick={()=>mcGo("contracts")}/>
+      <KpiTile label="Approvals pending" value={ms.approvals} color={ms.approvals?C.am:C.gn} onClick={()=>mcGo("spend")}/>
     </div>
 
-    {/* DOMAIN TILES */}
+    {/* NEEDS ATTENTION + AI BRIEFING */}
+    <div style={{display:"grid",gridTemplateColumns:"1.35fr 1fr",gap:14,marginBottom:18,alignItems:"start"}}>
+      <div style={{background:C.cd,border:`1px solid ${C.br}`,borderRadius:14,padding:"14px 16px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
+          <span style={{width:7,height:7,borderRadius:"50%",background:C.rd,boxShadow:`0 0 6px ${C.rd}88`}}/>
+          <span style={{fontSize:11,fontFamily:M,color:C.t1,letterSpacing:1.5,textTransform:"uppercase",fontWeight:700}}>Needs your attention now</span>
+        </div>
+        <div style={{fontSize:11,color:C.t3,marginBottom:4}}>Every module &middot; sorted by urgency &middot; click any row to act</div>
+        {attn.map((it,i)=><AttnRow key={i} item={it} last={i===attn.length-1}/>)}
+      </div>
+      <div>
+        <MissionControlBriefing context={buildBriefingContext({domains,posture:postureScore,alerts:ALL_ALERTS,approvals:ALL_APPROVALS,cases:CASES})}/>
+      </div>
+    </div>
+
+    {/* KEY DATES RADAR */}
+    <div style={{marginBottom:18}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
+        <span style={{fontSize:10,fontFamily:M,letterSpacing:2,color:C.t3,textTransform:"uppercase"}}>KEY DATES · NEXT 90 DAYS</span>
+        <span style={{fontSize:10,fontFamily:M,color:C.t4}}>{keyDates().length} across {new Set(keyDates().map(k=>k.module)).size} modules</span>
+      </div>
+      <div style={{display:"flex",gap:10,overflowX:"auto",paddingBottom:6}}>
+        {kdates.map((it,i)=><KeyDateCard key={i} item={it}/>)}
+      </div>
+    </div>
+
+    {/* DOMAIN POSTURE */}
     <div style={{fontSize:10,fontFamily:M,letterSpacing:2,color:C.t3,textTransform:"uppercase",marginBottom:8}}>DOMAIN · POSTURE</div>
     <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8,marginBottom:20}}>
-      {domains.map((d,i)=><div key={d.name} style={{background:C.cd,border:`1px solid ${C.br}`,padding:12,animation:`fu .25s ease ${i*40}ms both`,borderTop:`2px solid ${d.c}`}}>
+      {domains.map((d,i)=><div key={d.name} onClick={()=>mcGo(d.view)} style={{background:C.cd,border:`1px solid ${C.br}`,padding:12,animation:`fu .25s ease ${i*40}ms both`,borderTop:`2px solid ${d.c}`,cursor:"pointer",borderRadius:"0 0 8px 8px"}}>
         <div style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:1.5,textTransform:"uppercase",marginBottom:4}}>{d.name}</div>
         <div style={{fontSize:24,fontFamily:SR,fontWeight:400,color:d.c,lineHeight:1}}>{d.score}</div>
         <div style={{fontSize:10,color:C.t2,marginTop:6,fontFamily:M}}>{d.n}</div>
-        {d.hot>0&&<div style={{fontSize:9,color:C.rd,marginTop:4,fontFamily:M,letterSpacing:.5}}>{d.hot} critical</div>}
+        {d.hot>0&&<div style={{fontSize:9,color:C.rd,marginTop:4,fontFamily:M,letterSpacing:.5}}>{d.hot} need action</div>}
       </div>)}
     </div>
 
-    {/* 3-COLUMN: AI Signals | Critical Exposures | Imminent Actions */}
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12}}>
-      {/* AI Signals */}
-      <div style={{background:C.cd,border:`1px solid ${C.br}`,padding:14}}>
-        <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10}}>
-          <Dot c={C.em}/>
-          <span style={{fontSize:10,fontFamily:M,color:C.em,letterSpacing:2,textTransform:"uppercase"}}>AURORA · SIGNALS</span>
-        </div>
-        {[
-          {t:"Cross-domain correlation: EU Antitrust + LATAM FCPA share 3 vendors",s:"critical"},
-          {t:"Regulatory-to-contract mapping: new EU AI Act affects 47 contracts",s:"warning"},
-          {t:"Spend anomaly: Cleary Q1 rate 8% above market benchmark",s:"warning"},
-          {t:"Custodian risk: Anna Petrov (dept. Eng.) has not ack'd hold",s:"critical"},
-        ].map((s,i,arr)=><div key={i} style={{padding:"7px 0",borderBottom:i<arr.length-1?`1px solid ${C.br}22`:"none",display:"flex",gap:8}}>
-          <Dot c={s.s==="critical"?C.rd:s.s==="warning"?C.am:C.tl} p={s.s==="critical"}/>
-          <div style={{fontSize:10.5,color:C.t1,lineHeight:1.4,flex:1}}>{s.t}</div>
-        </div>)}
-      </div>
-      {/* Critical Exposures */}
-      <div style={{background:C.cd,border:`1px solid ${C.br}`,padding:14}}>
-        <div style={{fontSize:10,fontFamily:M,color:C.rd,letterSpacing:2,textTransform:"uppercase",marginBottom:10}}>CRITICAL · EXPOSURES</div>
-        {CASES.filter(c=>c.priority==="Critical").slice(0,3).map((c,i)=><div key={c.id} style={{padding:"8px 0",borderBottom:i<2?`1px solid ${C.br}22`:"none"}}>
-          <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
-            <span style={{fontFamily:M,fontSize:9,color:C.em,letterSpacing:1}}>{c.id}</span>
-            <span style={{fontFamily:SR,fontSize:15,color:C.rd}}>{c.exposure}</span>
-          </div>
-          <div style={{fontSize:10.5,color:C.t1,lineHeight:1.3}}>{c.title.split("—")[0]}</div>
-          <div style={{fontSize:9,color:C.t3,marginTop:2,fontFamily:M}}>⏱ {c.nextDl} · {c.nextAct}</div>
-        </div>)}
-      </div>
-      {/* Imminent Actions */}
-      <div style={{background:C.cd,border:`1px solid ${C.br}`,padding:14}}>
-        <div style={{fontSize:10,fontFamily:M,color:C.am,letterSpacing:2,textTransform:"uppercase",marginBottom:10}}>IMMINENT · ACTIONS</div>
-        {[
-          {t:"GC approval — Settlement authority $8M (Acme Patent)",d:"today",c:C.rd},
-          {t:"Board briefing — EU Antitrust Q1 update",d:"tomorrow",c:C.am},
-          {t:"Custodian escalation — Anna Petrov IT forensic collection",d:"today",c:C.rd},
-          {t:"DG COMP document production — 12K docs",d:"Mar 25",c:C.am},
-          {t:"Regulatory filing — UK FCA Consumer Duty attestation",d:"Mar 31",c:C.tl},
-        ].map((a,i)=><div key={i} style={{padding:"7px 0",borderBottom:i<4?`1px solid ${C.br}22`:"none",display:"flex",gap:8}}>
-          <div style={{fontFamily:M,fontSize:9,color:a.c,minWidth:54,letterSpacing:.5}}>{a.d.toUpperCase()}</div>
-          <div style={{fontSize:10.5,color:C.t1,lineHeight:1.3,flex:1}}>{a.t}</div>
-        </div>)}
-      </div>
+    {/* AI OPERATIONS (real agent activity) */}
+    <AIOperationsSection/>
+
+    {/* LIVE TICKER */}
+    <div style={{background:C.s1,border:`1px solid ${C.br}`,padding:"8px 14px",marginTop:16,display:"flex",alignItems:"center",gap:12,borderRadius:8}}>
+      <Dot c={C.em} p/>
+      <span style={{fontFamily:M,fontSize:9.5,color:C.em,letterSpacing:2,textTransform:"uppercase"}}>LIVE</span>
+      <span style={{fontSize:11,color:C.t1,fontFamily:M,flex:1,animation:"fu .5s ease"}} key={tickerIdx}>{TICKERS[tickerIdx]}</span>
     </div>
   </div>;
 }
