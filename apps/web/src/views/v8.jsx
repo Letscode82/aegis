@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { C, F, M, SR, Pill, Dot, Stat, Bar, Card, SH, WorkflowSteps, ApprovalBadge, pc } from "@aegis/ui";
 import { MissionControlBriefing, MatterRiskBadge, buildBriefingContext } from "@aegis/intake";
 import { INTEGRATIONS, ARCH_LAYERS } from "../data/integrations";
@@ -775,11 +775,20 @@ export function MissionControlView(){
 // ═══════════════════════════════════════════════════════════════════
 const RG_RISK_COLOR = { high: C.rd, medium: C.am, low: C.gn };
 const RG_TYPE_LABEL = { counterparty: "Counterparty", matter: "Matter", contract: "Contract", hold: "Legal Hold" };
+// Compass clusters for the radial layout (viewBox 120 x 100), per entity type.
+const RG_CLUSTERS = {
+  counterparty: { cx: 30, cy: 30, R: 20, label: "Counterparties", color: "#3B82F6" },
+  matter:       { cx: 90, cy: 30, R: 21, label: "Matters",        color: "#7C6FF0" },
+  contract:     { cx: 88, cy: 67, R: 26, label: "Contracts",      color: "#E8793B" },
+  hold:         { cx: 30, cy: 73, R: 15, label: "Legal holds",    color: "#E83B6B" },
+};
+const RG_CX = 60, RG_CY = 50;
 
 export function RiskGraphView(){
   const[data,setData]=useState(null);
   const[error,setError]=useState(null);
   const[selId,setSelId]=useState(null);
+  const[hoverId,setHoverId]=useState(null);
 
   useEffect(()=>{
     let alive=true;
@@ -790,23 +799,44 @@ export function RiskGraphView(){
     return()=>{alive=false};
   },[]);
 
+  // Client-side radial layout: ignore the server's column x/y and distribute
+  // each type's nodes over its cluster disc with a phyllotaxis (golden-angle)
+  // spiral, so dense groups (contracts) spread evenly instead of overlapping.
+  const layout=useMemo(()=>{
+    if(!data) return null;
+    const byType={};
+    data.nodes.forEach(n=>{(byType[n.type]||(byType[n.type]=[])).push(n);});
+    const pos={};
+    Object.entries(byType).forEach(([type,arr])=>{
+      const c=RG_CLUSTERS[type]||{cx:RG_CX,cy:RG_CY,R:18};
+      const n=arr.length;
+      arr.forEach((node,k)=>{
+        const rr=c.R*Math.sqrt((k+0.5)/n);
+        const th=k*2.399963229; // golden angle
+        pos[node.id]={x:c.cx+rr*Math.cos(th),y:c.cy+rr*Math.sin(th),r:0.9+(node.riskScore/100)*1.8};
+      });
+    });
+    const nm={};data.nodes.forEach(n=>nm[n.id]=n);
+    return {pos,nm};
+  },[data]);
+
   const header=(
     <div style={{marginBottom:16}}>
-      <div style={{fontSize:10,fontFamily:M,letterSpacing:2,color:C.em,textTransform:"uppercase",marginBottom:4}}>CROSS · DOMAIN · RISK</div>
-      <div style={{fontSize:24,fontFamily:SR,fontWeight:400,color:C.t1,lineHeight:1.2}}>Risk Graph — where <em style={{color:C.em,fontStyle:"italic"}}>exposure connects</em></div>
-      <div style={{fontSize:11,color:C.t3,marginTop:4,fontFamily:M}}>Counterparties · matters · contracts · legal holds — linked by real relationships, scored by real signals</div>
+      <div style={{fontSize:10,fontFamily:M,letterSpacing:2.5,color:C.em,textTransform:"uppercase",marginBottom:4}}>CROSS-DOMAIN · RISK GRAPH</div>
+      <div style={{fontSize:26,fontFamily:SR,fontWeight:400,color:C.t1,lineHeight:1.2}}>Where <em style={{color:C.em,fontStyle:"italic"}}>exposure connects</em></div>
+      <div style={{fontSize:11,color:C.t3,marginTop:4,fontFamily:M}}>Counterparties · matters · contracts · legal holds — linked by real relationships, scored by real signals. Hover a node to trace its exposure.</div>
     </div>
   );
 
   if(error) return <div>{header}<div style={{padding:20,background:C.rdG||"transparent",border:`1px solid ${C.rd}55`,borderRadius:6,fontSize:12,color:C.t1,fontFamily:M}}>⚠ Couldn't load the risk graph: {error}</div></div>;
-  if(!data) return <div>{header}<div style={{padding:40,textAlign:"center",color:C.t3,fontFamily:M,fontSize:12,letterSpacing:1}}>◎ Mapping risk…</div></div>;
+  if(!data||!layout) return <div>{header}<div style={{padding:40,textAlign:"center",color:C.t3,fontFamily:M,fontSize:12,letterSpacing:1}}>◎ Mapping risk…</div></div>;
 
-  const nm={};data.nodes.forEach(n=>nm[n.id]=n);
+  const {pos,nm}=layout;
   const sel=selId?nm[selId]:null;
   const conns=sel?data.edges.filter(e=>e.source===sel.id||e.target===sel.id):[];
   const s=data.stats;
   const stat=[
-    {l:"Nodes",v:s.nodes,c:C.tl},
+    {l:"Nodes",v:s.nodes,c:C.t1},
     {l:"High-risk contracts",v:s.highRiskContracts,c:s.highRiskContracts>0?C.rd:C.gn},
     {l:"Overdue obligations",v:s.overdueObligations,c:s.overdueObligations>0?C.rd:C.gn},
     {l:"Matters under hold",v:s.mattersUnderHold,c:s.mattersUnderHold>0?C.am:C.t3},
@@ -814,20 +844,24 @@ export function RiskGraphView(){
     {l:"Auto-renew traps",v:s.autoRenewTraps,c:s.autoRenewTraps>0?C.am:C.gn},
   ];
 
+  // Active node (hover wins over selection for tracing) + its neighbour set.
+  const activeId=hoverId||selId;
+  const neighbours=new Set();
+  if(activeId){neighbours.add(activeId);data.edges.forEach(e=>{if(e.source===activeId)neighbours.add(e.target);if(e.target===activeId)neighbours.add(e.source);});}
+  // Labels: the active node + its neighbours, plus the six highest-risk nodes.
+  const topRisk=new Set([...data.nodes].sort((a,b)=>b.riskScore-a.riskScore).slice(0,6).map(n=>n.id));
+
   return <div>
     {header}
 
-    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
-      {stat.map((k,i)=><div key={i} style={{flex:1,minWidth:120,padding:"11px 13px",background:C.cd,border:`1px solid ${C.br}`,borderRadius:6}}>
-        <div style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:1.3,textTransform:"uppercase",fontWeight:600}}>{k.l}</div>
-        <div style={{fontSize:22,fontFamily:SR,color:k.c,marginTop:3,lineHeight:1}}>{k.v}</div>
-      </div>)}
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:16}}>
+      {stat.map((k,i)=><KpiTile key={i} label={k.l} value={k.v} color={k.c}/>)}
     </div>
 
-    <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:14}}>
+    <div style={{display:"grid",gridTemplateColumns:"1.7fr 1fr",gap:14}}>
       {/* SVG graph */}
-      <div style={{background:C.cd,border:`1px solid ${C.br}`,padding:14,position:"relative",height:520}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+      <div style={{background:C.cd,border:`1px solid ${C.br}`,borderRadius:12,padding:14,position:"relative",height:540}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
           <div style={{fontSize:10,fontFamily:M,color:C.t3,letterSpacing:1.5,textTransform:"uppercase"}}>Relationship · Topology</div>
           <div style={{display:"flex",gap:10,fontSize:8.5,fontFamily:M,color:C.t3}}>
             {["high","medium","low"].map(sv=><span key={sv} style={{display:"flex",alignItems:"center",gap:3}}><span style={{width:7,height:7,borderRadius:"50%",background:RG_RISK_COLOR[sv],display:"inline-block"}}/>{sv}</span>)}
@@ -835,35 +869,48 @@ export function RiskGraphView(){
         </div>
         {data.nodes.length===0
           ? <div style={{padding:40,textAlign:"center",color:C.t4,fontFamily:M,fontSize:11}}>No connected entities yet — open a matter or contract with a counterparty to populate the graph.</div>
-          : <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{width:"100%",height:"88%"}}>
-          <defs>
-            <pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse">
-              <path d="M 5 0 L 0 0 0 5" fill="none" stroke={C.br} strokeWidth="0.1" opacity="0.5"/>
-            </pattern>
-          </defs>
-          <rect width="100" height="100" fill="url(#grid)"/>
+          : <svg viewBox="0 0 120 100" preserveAspectRatio="xMidYMid meet" style={{width:"100%",height:"94%"}}>
+          {/* cluster halos + labels */}
+          {Object.entries(RG_CLUSTERS).map(([type,c])=>(
+            <g key={type} style={{animation:"fu .4s ease both"}}>
+              <circle cx={c.cx} cy={c.cy} r={c.R+4} fill={c.color} opacity="0.04"/>
+              <text x={c.cx} y={c.cy<50?c.cy-c.R-3.5:c.cy+c.R+5} fontSize="2.4" fill={c.color} textAnchor="middle" fontFamily="JetBrains Mono" letterSpacing="0.3" opacity="0.8">{c.label.toUpperCase()}</text>
+            </g>
+          ))}
+          {/* edges (curved toward centre) */}
           {data.edges.map((e,i)=>{
-            const a=nm[e.source],b=nm[e.target];
+            const a=pos[e.source],b=pos[e.target];
             if(!a||!b) return null;
-            const hot=sel&&(e.source===sel.id||e.target===sel.id);
-            return <g key={i}>
-              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={hot?C.em:C.t4} strokeWidth={hot?0.5:0.25} opacity={hot?0.9:0.4}/>
-              {hot&&<text x={(a.x+b.x)/2} y={(a.y+b.y)/2-0.8} fontSize="1.6" fill={C.t3} textAnchor="middle" fontFamily="JetBrains Mono">{e.kind}</text>}
-            </g>;
+            const hot=activeId&&(e.source===activeId||e.target===activeId);
+            const dim=activeId&&!hot;
+            const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+            const qx=mx+(RG_CX-mx)*0.15,qy=my+(RG_CY-my)*0.15;
+            return <path key={i} d={`M${a.x} ${a.y} Q${qx} ${qy} ${b.x} ${b.y}`} fill="none"
+              stroke={hot?C.em:C.t4} strokeWidth={hot?0.55:0.22} opacity={hot?0.85:dim?0.06:0.22}
+              style={{transition:"opacity .18s,stroke .18s"}}/>;
           })}
-          {data.nodes.map(n=>{
+          {/* nodes */}
+          {data.nodes.map((n,i)=>{
+            const p=pos[n.id];if(!p)return null;
             const col=RG_RISK_COLOR[n.severity];
             const on=sel?.id===n.id;
-            return <g key={n.id} style={{cursor:"pointer"}} onClick={()=>setSelId(on?null:n.id)}>
-              <circle cx={n.x} cy={n.y} r={n.r*1.5} fill={col} opacity="0.14"/>
-              <circle cx={n.x} cy={n.y} r={n.r} fill={col} opacity={on?1:0.85} stroke={on?C.em:col} strokeWidth={on?0.7:0}/>
-              <text x={n.x} y={n.y+n.r+2.2} fontSize="1.7" fill={on?C.t1:C.t2} textAnchor="middle" fontFamily="Inter" fontWeight="500">{n.label.length>22?n.label.slice(0,20)+"…":n.label}</text>
+            const near=!activeId||neighbours.has(n.id);
+            const showLabel=near&&(activeId?neighbours.has(n.id):topRisk.has(n.id))||on;
+            const opacity=near?1:0.18;
+            return <g key={n.id} style={{cursor:"pointer",animation:`fu .45s ease ${Math.min(i*8,600)}ms both`,transition:"opacity .18s"}}
+              opacity={opacity}
+              onClick={()=>setSelId(on?null:n.id)} onMouseEnter={()=>setHoverId(n.id)} onMouseLeave={()=>setHoverId(null)}>
+              {n.severity==="high"&&near&&<circle cx={p.x} cy={p.y} r={p.r*1.7} fill={col} opacity="0.14">
+                <animate attributeName="r" values={`${p.r*1.5};${p.r*2.2};${p.r*1.5}`} dur="2.6s" repeatCount="indefinite"/>
+                <animate attributeName="opacity" values="0.2;0.04;0.2" dur="2.6s" repeatCount="indefinite"/>
+              </circle>}
+              <circle cx={p.x} cy={p.y} r={p.r*1.32} fill={col} opacity="0.12"/>
+              <circle cx={p.x} cy={p.y} r={p.r} fill={col} opacity={on?1:0.9} stroke={on?C.em:"#ffffff"} strokeWidth={on?0.8:0.3}/>
+              {showLabel&&<text x={p.x} y={p.y+p.r+2.4} fontSize="1.9" fill={on?C.t1:C.t2} textAnchor="middle" fontFamily="Inter" fontWeight="500">{n.label.length>24?n.label.slice(0,22)+"…":n.label}</text>}
             </g>;
           })}
         </svg>}
-        <div style={{display:"flex",justifyContent:"space-around",marginTop:6,fontSize:8.5,fontFamily:M,color:C.t4,letterSpacing:1,textTransform:"uppercase"}}>
-          <span>Counterparties</span><span>Matters</span><span>Contracts</span><span>Holds</span>
-        </div>
+        <div style={{fontSize:9,fontFamily:M,color:C.t4,letterSpacing:.5,textAlign:"center",marginTop:2}}>{data.nodes.length} entities · {data.edges.length} relationships · hover to trace, click to inspect</div>
       </div>
 
       {/* Side panel */}
