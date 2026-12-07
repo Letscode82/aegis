@@ -4,7 +4,6 @@ import { MissionControlBriefing, MatterRiskBadge, buildBriefingContext } from "@
 import { INTEGRATIONS, ARCH_LAYERS } from "../data/integrations";
 import { CASES } from "../data/cases";
 import { GOVERNANCE as _GOVERNANCE } from "../data/governance";
-import { ALL_ALERTS, ALL_APPROVALS } from "../data/aggregate";
 import { BRAIN_QUERIES } from "../data/brain";
 import { OCM_FIRMS } from "../data/ocm";
 import { CYBER_INCIDENTS } from "../data/cyber";
@@ -692,6 +691,18 @@ export function MissionControlView(){
     {name:"Audit",score:100,n:"chain verified",c:C.gn,hot:0,view:"audit-log"},
   ];
 
+  // Feed the AI morning brief the SAME live data the screen shows, so the
+  // narrative reconciles with the attention list and KPIs below it.
+  const briefCtx={
+    ...buildBriefingContext({domains,posture:postureScore,alerts:[],approvals:[],cases:[]}),
+    newTickets:ms.noticesDue7,
+    overdue:ms.overdue,
+    escalated:ms.limitationAtRisk,
+    criticalAlerts:attn.filter(a=>a.severity==="overdue"||a.severity==="critical").length,
+    pendingApprovals:ms.approvals,
+    topPriorities:attn.slice(0,3).map(a=>`${a.title.split("—")[0].trim()} (${a.module}${a.amount?` · ${mcINR(a.amount)}`:""}) — ${a.kind}, due ${relDays(a.days)}`),
+  };
+
   return <div>
     {/* HERO */}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,flexWrap:"wrap",marginBottom:12}}>
@@ -725,7 +736,7 @@ export function MissionControlView(){
         Auto-loads a real AI summary; it sits between the numbers and the action list
         so the demo reads numbers → AI's read → what to do. */}
     <div style={{background:C.cd,border:`1px solid ${C.em}44`,borderLeft:`3px solid ${C.em}`,borderRadius:14,padding:"4px 16px 10px",marginBottom:18,boxShadow:`0 0 0 3px ${C.em}08`}}>
-      <MissionControlBriefing context={buildBriefingContext({domains,posture:postureScore,alerts:ALL_ALERTS,approvals:ALL_APPROVALS,cases:CASES})}/>
+      <MissionControlBriefing context={briefCtx}/>
     </div>
 
     {/* NEEDS YOUR ATTENTION NOW (full width) */}
