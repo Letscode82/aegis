@@ -1478,6 +1478,10 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // (draft canvas / governed playbook incl. its pinned reviewSkillId / router)
   // instead of being re-classified by intake triage.
   const pendingSkillRef = useRef(null);
+  // When the user issues a bare review command with no document in play
+  // ("review a third-party MSA"), we ask for the contract text and arm this;
+  // the next substantial paste is treated as the contract to grade.
+  const pendingReviewRef = useRef(null);
   // The in-flight deep-review stream's AbortController, so the Stop button can
   // end it and keep whatever has streamed so far.
   const reviewAbortRef = useRef(null);
@@ -2146,6 +2150,18 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     // type so it is tracked end-to-end (REQ → approval → spawned Contract).
     const createType = contractCreationType(t);
     if (createType) { setInput(""); fileRequest(t, createType); return; }
+    // A review command ("review a third-party MSA", "redline this") with no
+    // document in play → grade the contract against the playbook, never file a
+    // ticket. If the contract is pasted inline (long), review it now; a bare
+    // command asks for the text first (armed via pendingReviewRef).
+    if (looksLikeReviewCommand(t) && !activeDocRef.current?.documentId) {
+      setInput("");
+      if (t.length >= 200) { runSkillReview(t, { documents: [{ name: "Pasted contract", text: t }] }); return; }
+      pendingReviewRef.current = { instruction: t };
+      const pid = ++TURN_SEQ;
+      setTurns((ts) => [...ts, { id: pid, kind: "ask", request: t, answer: "Paste the third-party contract text here (or attach the file) and I’ll review it against your playbook — flagging off-market and high-risk terms.", answerLoading: false, answerError: null, capability: false }]);
+      return;
+    }
     const intent = classifyIntent(t);
     setInput("");
     // A recognised cross-module situation (litigation, regulatory/tax, M&A,
@@ -2158,7 +2174,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     const capability = intent === "capability";
     setTurns((ts) => [...ts, { id, kind: "ask", request: t, answer: null, answerLoading: !capability, answerError: null, capability }]);
     runAsk(id, t, capability);
-  }, [clarifyThenFile, planAndRun, runAsk, startArtifact, fileRequest]);
+  }, [clarifyThenFile, planAndRun, runAsk, startArtifact, fileRequest, runSkillReview]);
 
   // Dispatch a submitted composer value to the surface that matches the armed
   // skill. A `prefill` skill that still carries its prompt prefix (the user only
@@ -2174,6 +2190,19 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // exactly as before.
   const submitComposer = useCallback((text) => {
     const t = (text ?? input).trim();
+    // If we asked for a contract to review (a bare review command armed
+    // pendingReviewRef), the next substantial paste IS the contract → run the
+    // graded playbook review on it. A short reply cancels the pending state.
+    if (pendingReviewRef.current) {
+      if (t.length >= 40) {
+        const instr = pendingReviewRef.current.instruction || "Review this third-party contract against the right playbook.";
+        pendingReviewRef.current = null;
+        setInput("");
+        runSkillReview(instr, { documents: [{ name: "Pasted contract", text: t }] });
+        return;
+      }
+      pendingReviewRef.current = null; // not a contract — fall through to normal routing
+    }
     // OL-6: if a document is staged, the submit runs it — quick analysis over
     // the staged doc, answering the typed question when one was given. This is
     // the single explicit trigger; attaching never ran anything on its own.
