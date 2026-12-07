@@ -5,6 +5,7 @@ import { SKILLS, SKILL_CATEGORIES, resolveSkillTarget } from "../lib/one-legal/s
 import { wantsQuickDraft, contractCreationType, looksLikeReviewCommand } from "../lib/one-legal/creation-routing";
 import { buildRedline, applyRedline, countChanges } from "../lib/one-legal/redline";
 import { describeIntent } from "../lib/one-legal/intent";
+import { detectSpineRecipe } from "../lib/one-legal/spine";
 
 // ConsoleOrb — the thinking-orbs "thinking" indicator wired to the live
 // Aurora theme (the toggle mutates tokens in place rather than setting a
@@ -2147,7 +2148,12 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     if (createType) { setInput(""); fileRequest(t, createType); return; }
     const intent = classifyIntent(t);
     setInput("");
-    if (intent === "file") { if (looksCompound(t) || looksToolish(t)) planAndRun(t); else clarifyThenFile(t); return; }
+    // A recognised cross-module situation (litigation, regulatory/tax, M&A,
+    // IP enforcement, data-subject request) always plans into governed steps —
+    // the SAME detector the server's /run route uses, so the client never sends
+    // a spine-eligible request down the single-ticket intake path. Questions
+    // (intent "ask") never reach here, so e.g. a SEBI question stays an answer.
+    if (intent === "file") { if (detectSpineRecipe(t) || looksCompound(t) || looksToolish(t)) planAndRun(t); else clarifyThenFile(t); return; }
     const id = ++TURN_SEQ;
     const capability = intent === "capability";
     setTurns((ts) => [...ts, { id, kind: "ask", request: t, answer: null, answerLoading: !capability, answerError: null, capability }]);

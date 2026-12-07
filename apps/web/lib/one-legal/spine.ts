@@ -82,6 +82,18 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "ip-enforcement",
+    label: "IP / trademark enforcement",
+    // Someone is infringing / counterfeiting / misusing our brand or mark.
+    // (A plain "file a trademark application" is an intake request, not this.)
+    trigger: /\b(infring(?:e|ing|ement)|counterfeit|passing off|knock.?off|using our (?:brand|trademark|mark|logo|name)|trademark (?:infring|violat|misuse|dispute|enforcement)|brand (?:abuse|misuse|protection))\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the IP enforcement matter", request: t, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Preserve the evidence", request: `Preserve all documents and data evidencing: ${t}`, dependsOn: 0 },
+      { toolId: "matter.review.start", title: "Collect & review the evidence", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "privacy-access",
     label: "Data-subject request",
     // A data subject wants access to / a copy of / erasure of the data we hold
