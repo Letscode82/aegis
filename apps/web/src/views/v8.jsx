@@ -721,19 +721,22 @@ export function MissionControlView(){
       <KpiTile label="Approvals pending" value={ms.approvals} color={ms.approvals?C.am:C.gn} onClick={()=>mcGo("spend")}/>
     </div>
 
-    {/* NEEDS ATTENTION + AI BRIEFING */}
-    <div style={{display:"grid",gridTemplateColumns:"1.35fr 1fr",gap:14,marginBottom:18,alignItems:"start"}}>
-      <div style={{background:C.cd,border:`1px solid ${C.br}`,borderRadius:14,padding:"14px 16px"}}>
-        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
-          <span style={{width:7,height:7,borderRadius:"50%",background:C.rd,boxShadow:`0 0 6px ${C.rd}88`}}/>
-          <span style={{fontSize:11,fontFamily:M,color:C.t1,letterSpacing:1.5,textTransform:"uppercase",fontWeight:700}}>Needs your attention now</span>
-        </div>
-        <div style={{fontSize:11,color:C.t3,marginBottom:4}}>Every module &middot; sorted by urgency &middot; click any row to act</div>
-        {attn.map((it,i)=><AttnRow key={i} item={it} last={i===attn.length-1}/>)}
+    {/* AI MORNING BRIEF — the narrative "read" of the morning (prominent, full-width).
+        Auto-loads a real AI summary; it sits between the numbers and the action list
+        so the demo reads numbers → AI's read → what to do. */}
+    <div style={{background:C.cd,border:`1px solid ${C.em}44`,borderLeft:`3px solid ${C.em}`,borderRadius:14,padding:"4px 16px 10px",marginBottom:18,boxShadow:`0 0 0 3px ${C.em}08`}}>
+      <MissionControlBriefing context={buildBriefingContext({domains,posture:postureScore,alerts:ALL_ALERTS,approvals:ALL_APPROVALS,cases:CASES})}/>
+    </div>
+
+    {/* NEEDS YOUR ATTENTION NOW (full width) */}
+    <div style={{background:C.cd,border:`1px solid ${C.br}`,borderRadius:14,padding:"14px 16px",marginBottom:18}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
+        <span style={{width:7,height:7,borderRadius:"50%",background:C.rd,boxShadow:`0 0 6px ${C.rd}88`}}/>
+        <span style={{fontSize:11,fontFamily:M,color:C.t1,letterSpacing:1.5,textTransform:"uppercase",fontWeight:700}}>Needs your attention now</span>
+        <span style={{marginLeft:"auto",fontSize:10,fontFamily:M,color:C.t4}}>{ms.attention} items &middot; click any row to act</span>
       </div>
-      <div>
-        <MissionControlBriefing context={buildBriefingContext({domains,posture:postureScore,alerts:ALL_ALERTS,approvals:ALL_APPROVALS,cases:CASES})}/>
-      </div>
+      <div style={{fontSize:11,color:C.t3,marginBottom:4}}>Across every module, sorted by urgency.</div>
+      {attn.map((it,i)=><AttnRow key={i} item={it} last={i===attn.length-1}/>)}
     </div>
 
     {/* KEY DATES RADAR */}
