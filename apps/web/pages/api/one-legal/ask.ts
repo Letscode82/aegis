@@ -54,6 +54,26 @@ const GROUNDED_SYSTEM =
   "say so plainly and suggest what to look for — do NOT invent facts, names, or numbers. " +
   "2-4 short paragraphs or a tight bulleted list. This is not definitive legal advice; note when a qualified lawyer should review.";
 
+// Hybrid grounding (default for a plain question). The excerpts are retrieved
+// by relevance but may only incidentally share a word with the question, so the
+// model USES them where they genuinely support the answer (citing [n]) and
+// otherwise answers from its own legal / legal-ops knowledge. Crucially it must
+// NOT refuse or call the excerpts "unrelated" — a General Counsel asking "what's
+// the SEBI LODR Reg 30 materiality threshold" wants the answer, grounded where
+// the org's own policy covers it and general otherwise. The caller then keeps
+// only the sources actually cited, so incidental matches never surface.
+const HYBRID_SYSTEM =
+  "You are OneLegal, an in-house legal-operations assistant for a corporate General Counsel team. " +
+  "Answer the user's question directly, specifically, and practically. You are given numbered context excerpts " +
+  "from the organization's own documents. Where an excerpt genuinely supports your answer, use it and cite inline as [n]. " +
+  "Where the excerpts do not address the question, simply answer from your own legal and legal-operations knowledge — " +
+  "briefly note it is general guidance to confirm against the company's own board-approved policies. " +
+  "Do NOT cite excerpts that don't actually support a point, and do NOT tell the user the excerpts are unrelated or that you " +
+  "lack information — give the best substantive answer you can. For a question about a law, regulation, or standard (e.g. SEBI " +
+  "LODR, GDPR, Ind AS), state the actual rule and the relevant thresholds/timelines. Never invent specific facts, names, " +
+  "numbers, or matters about THIS company. 2-5 short paragraphs or a tight bulleted list. " +
+  "This is not definitive legal advice; note when a qualified lawyer should review.";
+
 /** Map a Document's ownerType to the console's module view for "open source". */
 function navigateForOwner(ownerType: string | null): string | null {
   switch ((ownerType || "").toUpperCase()) {
@@ -213,8 +233,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       : [];
     const docMap = new Map(docs.map((d) => [d.id, d]));
 
-    // Dedupe to one source per document, best-scoring hit first.
-    const sources: Array<{ n: number; documentId: string | null; name: string; ownerType: string; ownerId: string; snippet: string; score: number; retrieval: string; navigate: string | null }> = [];
+    // Dedupe to one candidate source per document, best-scoring hit first. These
+    // are only *candidates*: after the model answers we keep the ones it actually
+    // cited (see below), so a doc that merely shares a word with the question
+    // never shows up as a "source".
+    const candidates: Array<{ n: number; documentId: string | null; name: string; ownerType: string; ownerId: string; snippet: string; score: number; retrieval: string; navigate: string | null }> = [];
     const seen = new Set<string>();
     for (const h of hits) {
       const key = h.documentId || `${h.ownerType}:${h.ownerId}`;
@@ -222,8 +245,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       seen.add(key);
       const meta = h.documentId ? docMap.get(h.documentId) : undefined;
       const ownerType = meta?.ownerType != null ? String(meta.ownerType) : h.ownerType;
-      sources.push({
-        n: sources.length + 1,
+      // Skip CONSOLE scratch uploads (files dropped into the console for one-off
+      // analysis, not attached to a matter/contract). A general question should
+      // ground on real org documents, never on a scratch upload that merely
+      // shares a keyword — the "ask about THIS document" path (activeDocumentId,
+      // handled above) and "Research across your documents" still reach them.
+      if (ownerType.toUpperCase() === "CONSOLE") continue;
+      candidates.push({
+        n: candidates.length + 1,
         documentId: h.documentId,
         name: meta?.name || (h.content.slice(0, 60).trim() || "Document"),
         ownerType,
@@ -233,29 +262,37 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         retrieval: h.source,
         navigate: navigateForOwner(ownerType),
       });
-      if (sources.length >= MAX_SOURCES) break;
+      if (candidates.length >= MAX_SOURCES) break;
     }
-    const grounded = sources.length > 0;
+    const hadCandidates = candidates.length > 0;
 
-    // 3) Compose the answer.
+    // 3) Compose the answer. Hybrid: when we have candidate excerpts, let the
+    // model use+cite the ones that genuinely help and otherwise answer from
+    // general knowledge (HYBRID_SYSTEM) — never refuse because the org's docs
+    // don't happen to cover a statute. With no candidates at all, pure general.
     let answer = "";
     let degraded = false;
+    let sources = candidates;
+    let grounded = false;
+    let citations: { cited: number[]; dropped: number; warnings: string[] } | undefined;
     try {
       ensureServerClaudeTransport();
-      if (grounded) {
-        const context = sources.map((s) => `[${s.n}] ${s.name}\n${s.snippet}`).join("\n\n");
-        answer = ((await callClaude(`${convoBlock}Question: ${question}\n\nContext:\n${context}`, { system: GROUNDED_SYSTEM, maxTokens: 700, timeout: 20000 })) || "").trim();
+      if (hadCandidates) {
+        const context = candidates.map((s) => `[${s.n}] ${s.name}\n${s.snippet}`).join("\n\n");
+        answer = ((await callClaude(`${convoBlock}Question: ${question}\n\nContext:\n${context}`, { system: HYBRID_SYSTEM, maxTokens: 900, timeout: 30000 })) || "").trim();
       } else {
-        answer = ((await callClaude(`${convoBlock}Question: ${question}`, { system: GENERAL_SYSTEM, maxTokens: 700, timeout: 20000 })) || "").trim();
+        answer = ((await callClaude(`${convoBlock}Question: ${question}`, { system: GENERAL_SYSTEM, maxTokens: 900, timeout: 30000 })) || "").trim();
       }
+      if (!answer) throw new Error("empty response from model");
     } catch (e) {
-      if (grounded) {
-        // Deterministic extractive fallback so a grounded answer still lands.
+      if (hadCandidates) {
+        // Deterministic extractive fallback so an answer still lands.
         degraded = true;
+        grounded = true;
+        sources = candidates.slice(0, 3);
         answer =
           "Based on your documents:\n\n" +
           sources
-            .slice(0, 3)
             .map((s) => `• ${s.name} [${s.n}]: ${s.snippet.slice(0, 220)}${s.snippet.length > 220 ? "…" : ""}`)
             .join("\n\n") +
           "\n\n(AI summarization is offline; showing the most relevant excerpts. A qualified lawyer should review.)";
@@ -264,25 +301,36 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
-    // C-13 — enforce the inline [n] citations against the sources we actually
-    // retrieved: strip any the model invented, and flag an answer that cites
-    // nothing. Only meaningful on the grounded, model-composed path (the
-    // degraded extractive fallback already cites real excerpts by construction).
-    let citations: { cited: number[]; dropped: number; warnings: string[] } | undefined;
-    if (grounded && !degraded) {
-      const checked = enforceCitations(answer, sources);
+    // C-13 — keep only the sources the answer actually cited. If it cited none,
+    // it answered from general knowledge: present a clean general answer (no
+    // stray "sources", no "untraceable" warning), not a failed grounded one.
+    if (hadCandidates && !degraded) {
+      const checked = enforceCitations(answer, candidates);
       answer = checked.text;
-      citations = { cited: checked.citedIndices, dropped: checked.droppedCitations, warnings: checked.warnings };
+      const citedSet = new Set(checked.citedIndices);
+      const cited = candidates.filter((s) => citedSet.has(s.n));
+      if (cited.length > 0) {
+        sources = cited;
+        grounded = true;
+        // Drop the "no-citations" flag — answering from general knowledge is
+        // intentional here, not an untraceable failure.
+        citations = { cited: checked.citedIndices, dropped: checked.droppedCitations, warnings: checked.warnings.filter((w) => w !== "no-citations") };
+      } else {
+        sources = [];
+        grounded = false;
+        citations = undefined;
+      }
     }
 
     recordSpan("one_legal.ask", Date.now() - t0, {
       grounded,
       sources: sources.length,
       degraded,
+      hadCandidates,
       citationsDropped: citations?.dropped ?? 0,
       citationWarnings: citations?.warnings.join(",") || "",
     });
-    return res.status(200).json({ ok: true, answer, grounded, degraded, sources, citations });
+    return res.status(200).json({ ok: true, answer, grounded, degraded, sources, citations, mode: hadCandidates ? (grounded ? "grounded" : "general-hybrid") : "general" });
   } catch (err) {
     if (err instanceof AccessDeniedError) return res.status(403).json({ ok: false, error: err.decision.message });
     return res.status(400).json({ ok: false, error: String((err as Error).message || err) });
