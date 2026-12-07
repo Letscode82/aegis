@@ -1,22 +1,24 @@
 /**
  * ONE Legal cross-module demo spine (OL-7).
  *
- * The litigation-response showcase: one request — *"Acme served us"* — fans
- * out into the ordered, cross-module governed task graph that proves "every
- * task runs through ONE Legal":
+ * The showcase that proves "every task runs through ONE Legal, across every
+ * module": one plain-English situation fans out into an ordered, cross-module
+ * governed task graph. Each step is a governed tool proposal — every mutation
+ * still writes a PENDING → APPROVED `AgentDecision` via the OL-3 gate, so
+ * nothing runs without a human Approve. Steps carry a `dependsOn` index: the
+ * console feeds the referenced step's produced resource id in as this step's
+ * target, so the hold targets the matter just opened and the notice targets the
+ * hold just created — no manual picker, no autonomous mutation.
  *
- *   open the matter → issue a legal hold on it → start document review
- *   → issue the hold notice
+ * There is now a small set of recipes, so ONE Legal plans a *different* route
+ * depending on the situation — a lawsuit, a regulator's show-cause, an
+ * acquisition, or a data-subject request each produce their own guided plan
+ * spanning the relevant modules (Matter, Legal Hold, Review, Contracts,
+ * Privacy). Every recipe reuses the same proven, chained, human-gated tools, so
+ * each one is handled with identical governance discipline.
  *
- * Each step is a governed tool proposal (every mutation still writes a
- * PENDING → APPROVED `AgentDecision` via the OL-3 gate), so nothing runs
- * without a human Approve. Steps carry a `dependsOn` index: the console feeds
- * the referenced step's produced resource id in as this step's target, so the
- * hold targets the matter just opened and the notice targets the hold just
- * created — no manual picker, no autonomous mutation.
- *
- * Detection is conservative: only a clear litigation-service trigger spins up
- * the spine, so ordinary requests fall through to the normal planner.
+ * Detection is conservative and ordered: the first recipe whose trigger matches
+ * wins, and anything that matches none falls through to the normal AI planner.
  */
 
 export interface SpineStep {
@@ -27,21 +29,84 @@ export interface SpineStep {
   dependsOn: number | null;
 }
 
-// A litigation-service trigger: we've been served / sued / a complaint landed.
-const SERVED_TRIGGER =
-  /\b(served|sued|lawsuit|law suit|complaint|summons|subpoena|litigation|demand letter|notice of claim|we(?:'ve| have) been named)\b/i;
+export interface SpineRecipe {
+  key: string;
+  /** What situation this route handles — shown in the plan header. */
+  label: string;
+  trigger: RegExp;
+  build: (t: string) => SpineStep[];
+}
+
+// Each recipe's trigger is conservative, like the original litigation one, so
+// ordinary requests fall through to the normal planner. Order matters: a plain
+// lawsuit takes the litigation route even if it mentions a contract or a
+// regulator.
+export const SPINE_RECIPES: SpineRecipe[] = [
+  {
+    key: "litigation",
+    label: "Litigation response",
+    // We've been served / sued / a complaint landed.
+    trigger: /\b(served|sued|lawsuit|law suit|complaint|summons|subpoena|litigation|demand letter|notice of claim|we(?:'ve| have) been named)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the litigation matter", request: t, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Issue a legal hold", request: `Preserve all documents and data relevant to: ${t}`, dependsOn: 0 },
+      { toolId: "matter.review.start", title: "Collect & review documents", request: t, dependsOn: 0 },
+      { toolId: "matter.legalhold.notice", title: "Issue the hold notice", request: t, dependsOn: 1 },
+      { toolId: "contracts.draft", title: "Engage outside counsel (SOW)", request: `Draft an SOW engaging outside counsel for: ${t}`, dependsOn: null },
+    ],
+  },
+  {
+    key: "regulatory",
+    label: "Regulatory / tax notice response",
+    // An authority issued a show-cause, GST/tax demand, assessment, penalty or
+    // statutory notice.
+    trigger: /\b(show.?cause|scn|gst|tax (?:demand|notice|assessment|dispute)|regulat(?:or|ory)|statutory notice|penalty notice|adjudicat(?:e|ion)|e-?proceeding|notice from (?:the )?(?:authority|department|regulator|sebi|dgft|cci|income.?tax))\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the regulatory matter", request: t, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Preserve the relevant records", request: `Preserve all documents and data relevant to the regulatory notice: ${t}`, dependsOn: 0 },
+      { toolId: "matter.review.start", title: "Collect & review the records", request: t, dependsOn: 0 },
+      { toolId: "matter.legalhold.notice", title: "Notify the records custodians", request: t, dependsOn: 1 },
+      { toolId: "contracts.draft", title: "Engage specialist counsel (SOW)", request: `Draft an SOW engaging specialist counsel to respond to: ${t}`, dependsOn: null },
+    ],
+  },
+  {
+    key: "mna",
+    label: "M&A / due-diligence kickoff",
+    // We're acquiring / merging / running diligence on a target.
+    trigger: /\b(acquir(?:e|ing|ed|ition)|merger|m&a|m ?and ?a|due diligence|takeover|take over|buy(?:ing)? (?:a |the )?company|divestiture|carve.?out)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the M&A matter", request: t, dependsOn: null },
+      { toolId: "contracts.draft", title: "Draft the diligence NDA", request: `Draft a mutual NDA for the acquisition due diligence: ${t}`, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Preserve diligence records", request: `Preserve all documents and data relevant to the acquisition diligence: ${t}`, dependsOn: 0 },
+      { toolId: "matter.review.start", title: "Set up the diligence data room", request: t, dependsOn: 0 },
+    ],
+  },
+  {
+    key: "privacy-access",
+    label: "Data-subject request",
+    // A data subject wants access to / a copy of / erasure of the data we hold
+    // on them. (The DSAR tool infers ACCESS vs ERASURE from the wording.)
+    trigger: /\b(subject access request|data access request|data portability request|gdpr (?:access|request)|right to be forgotten|erasure request|(?:wants?|requested|asking for|demand(?:s|ing|ed)?) (?:a |an )?(?:copy|export) of (?:all )?(?:their|my|his|her|the)[\w ]{0,24}?(?:data|information)|(?:delete|erase|remove) (?:all )?(?:their|my|his|her|the)[\w ]{0,24}?(?:data|information)|all (?:the )?(?:data|information) we hold)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the privacy matter", request: t, dependsOn: null },
+      { toolId: "privacy.dsar.create", title: "File the data-subject request", request: t, dependsOn: null },
+      { toolId: "matter.review.start", title: "Collect the subject's records", request: t, dependsOn: 0 },
+    ],
+  },
+];
 
 /**
- * Returns the governed spine for a litigation-service request, or null when the
- * request isn't one (so the caller uses the normal task planner).
+ * Returns the governed spine for the first matching recipe, or null when the
+ * request matches none (so the caller uses the normal AI task planner).
  */
 export function detectSpine(text: string): SpineStep[] | null {
+  const recipe = detectSpineRecipe(text);
+  return recipe ? recipe.build((text || "").replace(/\s+/g, " ").trim()) : null;
+}
+
+/** Like `detectSpine`, but returns the matched recipe (for its label/key) too. */
+export function detectSpineRecipe(text: string): SpineRecipe | null {
   const t = (text || "").replace(/\s+/g, " ").trim();
-  if (t.length < 3 || !SERVED_TRIGGER.test(t)) return null;
-  return [
-    { toolId: "matter.create", title: "Open the litigation matter", request: t, dependsOn: null },
-    { toolId: "matter.legalhold.create", title: "Issue a legal hold", request: `Preserve all documents and data relevant to: ${t}`, dependsOn: 0 },
-    { toolId: "matter.review.start", title: "Start document review", request: t, dependsOn: 0 },
-    { toolId: "matter.legalhold.notice", title: "Issue the hold notice", request: t, dependsOn: 1 },
-  ];
+  if (t.length < 3) return null;
+  return SPINE_RECIPES.find((r) => r.trigger.test(t)) || null;
 }

@@ -36,12 +36,12 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { assertAndAudit } from "../../../lib/authz";
 import { planTasks } from "../../../lib/one-legal/plan-tasks";
 import { getTool, executeGovernedTool, toolProposalFor, proposalForTool, type ToolProposal } from "../../../lib/one-legal/tools";
-import { detectSpine } from "../../../lib/one-legal/spine";
+import { detectSpineRecipe } from "../../../lib/one-legal/spine";
 
 type ExecItem = { toolId?: string; text?: string; targetId?: string };
 
 type Frame =
-  | { type: "plan"; count: number; spine?: boolean }
+  | { type: "plan"; count: number; spine?: boolean; label?: string }
   | { type: "task"; index: number; title: string; request: string; tool: ToolProposal | null; dependsOn?: number | null }
   | { type: "needs_approval"; index: number; tool: ToolProposal }
   | { type: "task_started"; index: number; toolId: string }
@@ -115,9 +115,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Plan mode — decompose + propose. Mutates nothing.
     // The cross-module demo spine (OL-7) takes priority: a litigation-service
     // trigger fans out into the ordered governed graph with chained targets.
-    const spine = detectSpine(text);
-    if (spine) {
-      send({ type: "plan", count: spine.length, spine: true });
+    const recipe = detectSpineRecipe(text);
+    const spine = recipe ? recipe.build(text.replace(/\s+/g, " ").trim()) : null;
+    if (spine && recipe) {
+      send({ type: "plan", count: spine.length, spine: true, label: recipe.label });
       spine.forEach((step, i) => {
         const tool = proposalForTool(step.toolId, step.request);
         send({ type: "task", index: i, title: step.title, request: step.request, tool, dependsOn: step.dependsOn });

@@ -163,7 +163,7 @@ let TURN_SEQ = 0;
 // Example prompts for the empty landing — one-click starts across the modules.
 const EXAMPLES = [
   { icon: "✎", text: "Create a mutual NDA for Acme Corp" },
-  { icon: "⇤", text: "Review a third-party MSA from Deloitte" },
+  { icon: "⇤", text: "Review a third-party MSA before signing" },
   { icon: "⚖", text: "Start a legal hold on the Snowflake matter" },
   { icon: "◎", text: "Flag a new vendor for sanctions screening" },
   { icon: "◷", text: "File a privacy DSAR for a data subject" },
@@ -402,7 +402,7 @@ function CompoundCard({ turn, onOpenTicket, onOpenCockpit, onFollowUp, onApprove
   const done = turn.tasks.filter((t) => t.result || t.toolResult || t.error).length;
   return (
     <div>
-      <div style={{ fontSize: 9, fontFamily: M, color: C.t4, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>Plan · {done}/{turn.tasks.length} tasks</div>
+      <div style={{ fontSize: 9, fontFamily: M, color: C.t4, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>Plan{turn.planLabel ? ` · ${turn.planLabel}` : ""} · {done}/{turn.tasks.length} tasks</div>
       <div style={{ display: "grid", gap: 12 }}>
         {turn.tasks.map((task, i) => {
           // OL-7 spine chaining: a step with `dependsOn` takes its target from
@@ -2073,6 +2073,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     const decoder = new TextDecoder();
     let buffer = "";
     const tasks = [];
+    let label = null;
+    const out = () => { const t = tasks.filter(Boolean); return t.length ? { tasks: t, label } : null; };
     try {
       for (;;) {
         const { value, done } = await reader.read();
@@ -2086,20 +2088,23 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
           if (!dataLine) continue;
           try {
             const f = JSON.parse(dataLine.slice(6));
-            if (f.type === "task") tasks[f.index] = { title: f.title, request: f.request, tool: f.tool || null, dependsOn: f.dependsOn ?? null };
+            if (f.type === "plan") { if (f.label) label = f.label; }
+            else if (f.type === "task") tasks[f.index] = { title: f.title, request: f.request, tool: f.tool || null, dependsOn: f.dependsOn ?? null };
             else if (f.type === "error") return null;
           } catch { /* skip malformed */ }
         }
       }
-    } catch { return tasks.filter(Boolean).length ? tasks.filter(Boolean) : null; }
-    return tasks.filter(Boolean);
+    } catch { return out(); }
+    return out();
   }, []);
 
   // Decompose a (likely-compound) request into tasks, then run them as a
   // compound execution window. Falls back to a single turn when the planner
   // returns one task (or is unavailable).
   const planAndRun = useCallback(async (text) => {
-    let tasks = await planViaRun(text);
+    const planned = await planViaRun(text);
+    let tasks = planned?.tasks || null;
+    const planLabel = planned?.label || null;
     if (!tasks || tasks.length < 1) {
       // Streaming unavailable → synchronous /plan route (unchanged behavior).
       try {
@@ -2115,7 +2120,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     if (!shouldCompound) { fileRequest(text); return; }
     const id = ++TURN_SEQ;
     const taskObjs = tasks.slice(0, 5).map((tk, i) => ({ id: `${id}-${i}`, title: tk.title || `Task ${i + 1}`, request: tk.request || text, tool: tk.tool || null, dependsOn: typeof tk.dependsOn === "number" ? tk.dependsOn : null, steps: baseSteps(), result: null, toolResult: null, error: null, state: "pending" }));
-    setTurns((ts) => [...ts, { id, kind: "compound", request: text, tasks: taskObjs }]);
+    setTurns((ts) => [...ts, { id, kind: "compound", request: text, tasks: taskObjs, planLabel }]);
     runCompound(id, taskObjs);
   }, [fileRequest, runCompound, planViaRun]);
 
