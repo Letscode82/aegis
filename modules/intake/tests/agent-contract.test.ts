@@ -8,11 +8,15 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const callClaudeJSONMock = vi.fn();
+const callClaudeMock = vi.fn();
 vi.mock("@aegis/ai", () => ({
+  callClaude: callClaudeMock,
   callClaudeJSON: callClaudeJSONMock,
   friendlyAIError: (e: unknown) => `AI unavailable: ${String(e)}`,
   classifyIntakeRegex: () => null,
 }));
+const NDA_DOC_TEXT =
+  "MUTUAL NON-DISCLOSURE AGREEMENT\n\nThis Mutual Non-Disclosure Agreement is entered into between the Company and Acme Robotics. 1. PURPOSE. 2. CONFIDENTIAL INFORMATION. 3. OBLIGATIONS. 4. TERM. 5. GOVERNING LAW. IN WITNESS WHEREOF the parties have executed this Agreement.";
 // Retrieval helpers hit the network/DB — neutralize.
 vi.mock("../src/internal/agents/counterparty-lookup", () => ({
   checkCounterpartyRelationship: vi.fn().mockResolvedValue({ found: false, note: "No prior relationship on record." }),
@@ -46,6 +50,8 @@ const TICKETS: Record<string, object> = {
 };
 
 beforeEach(() => {
+  // NDA agent now generates the instrument as PLAIN TEXT via callClaude.
+  callClaudeMock.mockReset().mockResolvedValue(NDA_DOC_TEXT);
   callClaudeJSONMock.mockReset().mockResolvedValue({
     // NDA agent now drafts the actual instrument (reads `draftedDocument`);
     // the other agents read `draftedResponse`. Provide both so one mock
@@ -88,6 +94,7 @@ describe("happy path carries the contract fields", () => {
 describe("degraded path (Claude down) still carries the contract", () => {
   it("nda-agent degraded rec has risks + playbook + never auto-send", async () => {
     callClaudeJSONMock.mockRejectedValue(new Error("boom"));
+    callClaudeMock.mockRejectedValue(new Error("boom"));
     const rec = (await NDAAgent.process(TICKETS["nda-agent"])) as {
       risks?: string[]; playbook?: { id?: string }; suggestedAction?: string; confidence?: number;
     };
