@@ -1,6 +1,6 @@
 import { buildRec, buildDegradedRec } from "./build-rec";
 import { checkCounterpartyRelationship } from "./counterparty-lookup";
-import { callClaudeJSON, friendlyAIError } from "@aegis/ai";
+import { callClaude, callClaudeJSON, friendlyAIError } from "@aegis/ai";
 
 // Draft from the org's DB template (the "📄 Templates" store) so editing
 // the NDA template there changes what this agent produces. Falls back to
@@ -200,17 +200,18 @@ ${(tmpl.body||"").slice(0,1200)}
 
 Write a COMPLETE ${ndaKind} with a title and numbered sections (Purpose, Confidential Information, Exclusions, Obligations, Term, Non-Solicitation, No License, Return/Destruction, No Warranty, Governing Law, Remedies, Entire Agreement) and a signature block. Match the Type above exactly — if one-way, use fixed Disclosing/Receiving Party roles; if mutual, each party may disclose. Use the stated Term and Governing law. Use the counterparty's name where known, else the placeholder [COUNTERPARTY]. Reflect any special terms in the description. Do NOT include a cover note or commentary inside the document — just the instrument.
 
-Respond with ONLY this JSON:
-{"draftedDocument":"the full NDA text with \\n line breaks","summary":"one line: what you drafted + the prior-NDA check result","confidence":0.92,"concerns":["anything the attorney should weigh, or empty array"]}`;
+Output ONLY the NDA document text — plain text, no JSON, no code fences, no preamble.`;
 
-      // Drafting a full NDA (3000 tokens) can take well over the 30s default,
-      // so give it a real timeout — otherwise it aborts and falls back to the
-      // deterministic template even when the API key is set.
-      const result=await callClaudeJSON(prompt,{maxTokens:3000,timeout:55000});
-      draftedResponse=(result.draftedDocument||result.draftedResponse||"").trim();
+      // Plain-text generation. Embedding a full legal document inside a JSON
+      // string is fragile: the model's unescaped quotes/newlines break
+      // JSON.parse and drop us to the deterministic template EVEN WHEN the model
+      // answered perfectly. Ask for the instrument directly and derive the
+      // summary deterministically here.
+      const text=(await callClaude(prompt,{maxTokens:4000,timeout:55000})||"").trim();
+      draftedResponse=text.replace(/^```[a-zA-Z]*\s*|\s*```$/g,"").trim();
       if(!draftedResponse||draftedResponse.length<200) throw new Error("model returned no usable NDA document");
-      confidence=result.confidence||0.92;
-      reasoning=result.summary||result.reasoning;
+      confidence=0.92;
+      reasoning=`Drafted a ${ndaKind}${counterparty?` with ${counterparty}`:""} (${termPhrase} term${govLaw?`, ${govLaw}`:""}) on the MNDA-v4.2 standard. ${priorNDA.note}`;
       // Decision tree (doc): valid NDA covers purpose → reuse; standard
       // → template; material deviation → escalate to human review.
       const action=deviations.length>0?"flag-for-review":"approve-and-send";
@@ -219,7 +220,7 @@ Respond with ONLY this JSON:
         suggestedAction:action,
         draftedResponse,
         reasoning:reasoning||`Drafted a ${ndaKind} (MNDA-v4.2, ${termPhrase} term${govLaw?`, ${govLaw}`:""})${counterparty?` with ${counterparty}`:""}. Counterparty check: ${priorNDA.found?"existing relationship — verify NDA reuse":"new counterparty"}. Review and send.`,
-        concerns:[...(deviations.length?deviations.map(x=>`Playbook deviation: ${x} — senior-counsel review per NDA playbook.`):[]),...(result.concerns||[])],
+        concerns:[...(deviations.length?deviations.map(x=>`Playbook deviation: ${x} — senior-counsel review per NDA playbook.`):[])],
         precedentLinks:[
           {id:"NDA-TEMPLATE-v4.2",title:"Standard Mutual NDA Template"},
           ...(priorNDA.priorNda?[{id:priorNDA.priorNda.documentId,title:`↩ Prior NDA on file: ${priorNDA.priorNda.name}`}]:[]),
