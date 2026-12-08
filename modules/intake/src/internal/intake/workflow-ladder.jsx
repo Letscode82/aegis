@@ -18,6 +18,25 @@ import { C, M } from "@aegis/ui";
 
 const RAG_COLORS={green:C.gn,amber:C.am,red:C.rd,grey:C.br,skipped:C.t3};
 
+// Mirror of the server's DEFAULT_LADDER_RULES (workflow-bridge) so the dispatch
+// picker pre-selects the RIGHT ladder for the ticket's type — an NDA defaults to
+// NDA Fast-Track, not whatever happens to be first in the list. Order matters
+// (NDA before board/contract) so a "mutual NDA" never lands on board approval.
+const SUGGEST_LADDER_RULES=[
+  [/nda|non.?disclosure|confidential/i,"nda_fasttrack"],
+  [/data.?breach|dpdp|privacy incident|personal data breach/i,"data_breach"],
+  [/privacy|dpia/i,"data_breach"],
+  [/litigation|dispute|lawsuit|subpoena|para.?iv|patent/i,"patent_litigation"],
+  [/notice/i,"legal_notice"],
+  [/regulator|usfda|\bfda\b|nppa|483|warning letter/i,"regulatory_response"],
+  [/vendor|supplier|due diligence|onboarding/i,"vendor_onboarding"],
+  [/investigation|whistleblow|ucpmp|bribery|compliance/i,"compliance_investigation"],
+  [/employment|posh|harassment|termination|disciplinary/i,"employment_matter"],
+  [/board|secretarial|resolution|power of attorney/i,"board_approval"],
+  [/contract|\bmsa\b|\bsow\b|agreement|licens|supply/i,"clm_contract_approval"],
+];
+function suggestLadderKey(type){const t=String(type||"");for(const[re,k]of SUGGEST_LADDER_RULES)if(re.test(t))return k;return "";}
+
 export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
   const[instance,setInstance]=useState(null);
   const[definitions,setDefinitions]=useState([]);
@@ -43,7 +62,13 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
       }
       if(defResp.ok){
         const d=await defResp.json();
-        setDefinitions(d.definitions||[]);
+        const defs=d.definitions||[];
+        setDefinitions(defs);
+        // Pre-select the ladder that matches this ticket's type, so dispatching
+        // is one click and always correct (an NDA → NDA Fast-Track). Only sets a
+        // default — the user can still change it in the dropdown.
+        const sug=suggestLadderKey(ticket?.type);
+        if(sug&&defs.some(x=>x.key===sug)) setPickKey(prev=>prev||sug);
       }
     }catch{/* card is best-effort — no ladder, no noise */}
   },[ticket?.id]);
@@ -69,7 +94,7 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
   if(!instance){
     if(definitions.length===0) return null;
     return <div style={{padding:"11px 14px",marginBottom:10,background:C.s1,border:`1px dashed ${C.br}`,borderRadius:4}}>
-      <div style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:7}}>Governance ladder · none running</div>
+      <div style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:7}}>Governance ladder · none running{(()=>{const sug=suggestLadderKey(ticket?.type);const d=sug&&definitions.find(x=>x.key===sug);return d?<span style={{color:C.tl,marginLeft:8}}>· suggested: {d.name}</span>:null;})()}</div>
       <div style={{display:"flex",gap:7,alignItems:"center",flexWrap:"wrap"}}>
         <select value={pickKey} onChange={e=>setPickKey(e.target.value)} style={{background:C.s1,border:`1px solid ${C.br}`,color:C.t2,fontSize:10.5,fontFamily:M,padding:"4px 6px",borderRadius:3,maxWidth:260}}>
           <option value="">Put this ticket on a ladder…</option>
