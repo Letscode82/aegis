@@ -26,6 +26,7 @@ const KNOWN_TOOL_IDS = new Set([
   "spend.invoice.review",
   "spend.invoice.approve",
   "risk.sanctions.screen",
+  "matter.task.create",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -194,6 +195,24 @@ describe("ONE Legal spine recipes", () => {
   it("the vendor-onboarding chain opens a matter, drafts the DPA, and screens", () => {
     const steps = detectSpine("Onboard Zenith Global as a new vendor")!;
     expect(steps.map((s) => s.toolId)).toEqual(["matter.create", "contracts.draft", "risk.sanctions.screen"]);
+  });
+
+  it("recognises a new-regulation impact assessment (distinct from a regulator notice)", () => {
+    for (const text of [
+      "The EU AI Act takes effect next quarter — assess our obligations.",
+      "A new data protection regulation comes into force; assess the impact.",
+      "Regulatory change: new reporting obligation under CSRD.",
+    ]) {
+      expect(detectSpineRecipe(text)?.key, text).toBe("regulatory-impact");
+    }
+    // A regulator's enforcement notice still routes to the notice-response recipe.
+    expect(detectSpineRecipe("A regulator has issued a GST show-cause notice")?.key).toBe("regulatory");
+  });
+
+  it("the regulatory-impact chain opens a matter then a tracking task", () => {
+    const steps = detectSpine("The EU AI Act takes effect next quarter — assess our obligations")!;
+    expect(steps.map((s) => s.toolId)).toEqual(["matter.create", "matter.task.create"]);
+    expect(steps[1]!.dependsOn).toBe(0);
   });
 
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {

@@ -17,7 +17,7 @@
  * hold, DSAR, contract-draft tools follow the same shape.
  */
 import { Permission, type AuthUser } from "@aegis/auth";
-import { createMatter, createInvestigation, createLegalHold, issueNotice, listNoticeTemplates, type MatterType } from "@aegis/matter";
+import { createMatter, createInvestigation, createMatterTask, createLegalHold, issueNotice, listNoticeTemplates, type MatterType } from "@aegis/matter";
 import {
   authorContractFromTemplate,
   startContractReview,
@@ -479,6 +479,35 @@ const investigationStart: OneLegalTool<InvestigationArgs> = {
   },
 };
 
+// Matter tracking task (Regulatory-impact path). Opens a task on the matter to
+// assess the new obligation and assign an owner — the "flag + assign" step a
+// new-regulation review needs, using the shared matter backend (no governance
+// module exists yet).
+interface MatterTaskArgs { matterId: string; title: string; description: string }
+
+const matterTaskCreate: OneLegalTool<MatterTaskArgs> = {
+  id: "matter.task.create",
+  label: "Create a tracking task",
+  kind: "write",
+  permission: Permission.MatterUpdate,
+  resourceType: "MatterTask",
+  needsTarget: { kind: "matter", label: "Matter" },
+  deriveArgs: (text, targetId) => ({
+    matterId: targetId || "",
+    title: `Assess impact & assign owner — ${inferTitle(text)}`.slice(0, 180),
+    description: text.replace(/\s+/g, " ").trim().slice(0, 1000),
+  }),
+  summary: (args) => `Open a tracking task on the selected matter — "${args.title}"`,
+  run: async (args, user) => {
+    const task = await createMatterTask(
+      args.matterId,
+      { title: args.title, description: args.description },
+      { id: user.id, organizationId: user.organizationId },
+    );
+    return { resourceId: task.id, resourceLabel: args.title, label: "Matter task", navigate: "matters" };
+  },
+};
+
 interface ReviewStartArgs { matterId: string; name: string; query: string }
 
 const reviewStart: OneLegalTool<ReviewStartArgs> = {
@@ -529,6 +558,7 @@ const legalHoldNotice: OneLegalTool<HoldNoticeArgs> = {
 export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [matterCreate.id]: matterCreate as OneLegalTool<unknown>,
   [investigationStart.id]: investigationStart as OneLegalTool<unknown>,
+  [matterTaskCreate.id]: matterTaskCreate as OneLegalTool<unknown>,
   [contractDraft.id]: contractDraft as OneLegalTool<unknown>,
   [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
   [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
