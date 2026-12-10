@@ -18,7 +18,12 @@
  */
 import { Permission, type AuthUser } from "@aegis/auth";
 import { createMatter, createLegalHold, issueNotice, listNoticeTemplates, type MatterType } from "@aegis/matter";
-import { createContract } from "@aegis/contracts";
+import {
+  authorContractFromTemplate,
+  startContractReview,
+  submitContractForApproval,
+  requestSignature,
+} from "@aegis/contracts";
 import { createDsarRequest } from "@aegis/privacy";
 import { runAndPersistReview } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
@@ -32,7 +37,7 @@ export interface ToolResult { resourceId: string; resourceLabel: string; label: 
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
  *  passes the chosen id back as `targetId`. */
-export interface ToolTarget { kind: "matter" | "invoice" | "hold"; label: string }
+export interface ToolTarget { kind: "matter" | "invoice" | "hold" | "contract"; label: string }
 export interface OneLegalTool<A> {
   id: string;
   label: string;
@@ -96,6 +101,29 @@ function inferContractType(text: string): string {
 
 interface ContractArgs { title: string; type: string }
 
+// A standard "our-paper" skeleton the draft step persists as the contract body.
+// It is deliberately clause-rich so the deterministic extractor
+// (modules/contracts .../extract.ts) populates a real clause set the moment the
+// contract exists — which is what makes draft → review chainable without an AI
+// call. Review then grades these clauses against the org playbook. The prose is
+// standard even-handed boilerplate; the human edits it on the contract page.
+const CONTRACT_SKELETON = (type: string, title: string): string =>
+  [
+    `${title}`,
+    ``,
+    `This ${type} (the "Agreement") is entered into as of the Effective Date between the parties identified on the signature page.`,
+    ``,
+    `1. Confidentiality. Each party shall keep the other party's Confidential Information confidential and use it solely to perform this Agreement. Confidentiality obligations are mutual and survive for three (3) years after termination.`,
+    `2. Term and Termination. This Agreement commences on the Effective Date and continues for the initial term stated on the cover page. Either party may terminate for convenience on thirty (30) days' written notice, and for cause on material breach uncured within thirty (30) days.`,
+    `3. Fees and Payment. Fees are payable Net 45 days from the date of a valid invoice. Disputed amounts are handled in good faith and do not excuse payment of undisputed sums.`,
+    `4. Intellectual Property. Each party retains ownership of its background intellectual property. Work product is assigned to the receiving party upon payment, subject to a license-back of background IP needed to use the deliverables.`,
+    `5. Limitation of Liability. Except for the customary carve-outs (confidentiality, IP infringement, and indemnification), each party's aggregate liability is capped at the fees paid or payable in the twelve (12) months preceding the claim.`,
+    `6. Indemnification. Each party shall indemnify the other against third-party claims arising from its breach of this Agreement or its gross negligence or wilful misconduct.`,
+    `7. Governing Law. This Agreement is governed by the laws of the State of Delaware, and the parties submit to the exclusive jurisdiction of the Delaware courts.`,
+    `8. Assignment. Neither party may assign this Agreement without the other party's prior written consent, except to an affiliate or a successor in a merger or sale of substantially all assets.`,
+    `9. Warranty. Each party warrants it has the authority to enter into this Agreement and will perform in a professional and workmanlike manner.`,
+  ].join("\n");
+
 const contractDraft: OneLegalTool<ContractArgs> = {
   id: "contracts.draft",
   label: "Draft a contract",
@@ -103,10 +131,72 @@ const contractDraft: OneLegalTool<ContractArgs> = {
   permission: Permission.ContractsCreate,
   resourceType: "Contract",
   deriveArgs: (text) => ({ title: inferTitle(text), type: inferContractType(text) }),
-  summary: (args) => `Draft a ${args.type} — "${args.title}" (starts in DRAFT)`,
+  summary: (args) => `Draft a ${args.type} — "${args.title}" (starts in DRAFT with a standard our-paper body + extracted clauses)`,
   run: async (args, user) => {
-    const c = await createContract(user.organizationId, { title: args.title, type: args.type }, { id: user.id, type: "USER" });
-    return { resourceId: c.id, resourceLabel: c.title || c.id, label: `Contract · ${args.type}`, navigate: "contracts" };
+    const c = await authorContractFromTemplate(
+      user.organizationId,
+      { title: args.title, type: args.type, body: CONTRACT_SKELETON(args.type, args.title) },
+      { id: user.id, type: "USER" },
+    );
+    return { resourceId: c.contractId, resourceLabel: c.title || c.contractId, label: `Contract · ${args.type}`, navigate: "contracts" };
+  },
+};
+
+// --- Contract lifecycle tools (OL-CLM) ------------------------------------
+// These act ON a contract produced by an earlier spine step (chained via
+// dependsOn → targetId), so they are absent from `selectToolId` and surface
+// only through the clm-lifecycle recipe. Each wraps one Contracts api.ts
+// function and runs through the same PENDING→APPROVED gate.
+
+interface ContractTargetArgs { contractId: string }
+
+const contractReviewStart: OneLegalTool<ContractTargetArgs> = {
+  id: "contracts.review.start",
+  label: "Review against the playbook",
+  kind: "write",
+  permission: Permission.ContractsCreate,
+  resourceType: "ContractReview",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Grade every clause against the org playbook (AI, degrades to the deterministic engine) and surface off-market terms",
+  run: async (args, user) => {
+    const review = await startContractReview(user.organizationId, args.contractId, {}, { id: user.id, type: "USER" });
+    return { resourceId: args.contractId, resourceLabel: `Review ${review.id.slice(0, 8)}`, label: "Playbook review", navigate: "contracts" };
+  },
+};
+
+const contractSubmitApproval: OneLegalTool<ContractTargetArgs> = {
+  id: "contracts.submit-approval",
+  label: "Route for approval",
+  kind: "write",
+  permission: Permission.ContractsApprove,
+  resourceType: "Contract",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Submit the contract into the governance approval ladder (NDA fast-track or the full commercial ladder) — moves it to IN_REVIEW",
+  run: async (args, user) => {
+    await submitContractForApproval(user.organizationId, args.contractId, { id: user.id, type: "USER" });
+    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: "Approval ladder", navigate: "contracts" };
+  },
+};
+
+const contractSignRequest: OneLegalTool<ContractTargetArgs> = {
+  id: "contracts.sign.request",
+  label: "Send for signature",
+  kind: "write",
+  permission: Permission.ContractsExecute,
+  resourceType: "Contract",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Mint a native e-signature link for our authorized signatory (assign the named signer + counterparty on the contract page)",
+  run: async (args, user) => {
+    const minted = await requestSignature(
+      user.organizationId,
+      args.contractId,
+      { party: "INTERNAL", signerName: "Authorized signatory" },
+      { id: user.id, type: "USER" },
+    );
+    return { resourceId: args.contractId, resourceLabel: `Signing ${minted.requestId.slice(0, 8)}`, label: "E-signature", navigate: "contracts" };
   },
 };
 
@@ -232,6 +322,9 @@ const legalHoldNotice: OneLegalTool<HoldNoticeArgs> = {
 export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [matterCreate.id]: matterCreate as OneLegalTool<unknown>,
   [contractDraft.id]: contractDraft as OneLegalTool<unknown>,
+  [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
+  [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
+  [contractSignRequest.id]: contractSignRequest as OneLegalTool<unknown>,
   [dsarCreate.id]: dsarCreate as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
