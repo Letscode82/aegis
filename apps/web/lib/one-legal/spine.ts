@@ -187,6 +187,30 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "vendor-onboarding",
+    label: "Vendor / procurement onboarding",
+    // "Onboard Zenith Global as a new vendor." Open the matter, draft the
+    // DPA/MSA on our paper, and run the sanctions screen. Keyed on onboarding
+    // cues (NOT a bare "sanctions screen", which the sanctions-screen recipe
+    // below owns).
+    trigger: /\b(onboard(?:ing)?)\b[^.]{0,40}\b(vendor|supplier|counterpart(?:y|ies)|provider|partner|processor|saas|software)\b|\b(new vendor|new supplier|vendor onboarding|supplier onboarding|procurement onboarding)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the vendor-onboarding matter", request: t, dependsOn: null },
+      { toolId: "contracts.draft", title: "Draft the DPA / MSA on our paper", request: `Draft a vendor DPA/MSA for: ${t}`, dependsOn: null },
+      { toolId: "risk.sanctions.screen", title: "Screen the vendor for sanctions", request: t, dependsOn: null },
+    ],
+  },
+  {
+    key: "sanctions-screen",
+    label: "Sanctions / denied-party screen",
+    // A bare screen request: "screen Acme Corp for sanctions", "run an OFAC
+    // check on the counterparty", "is this vendor on a sanctions list".
+    trigger: /\bsanctions?\s+(?:screen\w*|check|lookup|list)\b|\b(?:ofac|denied[\s-]party|sdn list|embargo)\b|\bscreen\b[^.]{0,30}\bfor sanctions\b|\bis\b[^.]{0,40}\b(?:sanctioned|on (?:a |the |any )?sanctions? list)\b/i,
+    build: (t) => [
+      { toolId: "risk.sanctions.screen", title: "Run the sanctions screen", request: t, dependsOn: null },
+    ],
+  },
+  {
     key: "invoice-review",
     label: "Counsel invoice review → approval",
     // "Review and approve the Acme counsel invoice." The review step runs the
