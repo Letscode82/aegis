@@ -166,6 +166,26 @@ export const SPINE_RECIPES: SpineRecipe[] = [
       { toolId: "matter.review.start", title: "Collect the subject's records", request: t, dependsOn: 0 },
     ],
   },
+  {
+    key: "dpia",
+    label: "Privacy impact assessment (DPIA)",
+    // "Run a DPIA for the new analytics tool." Keyed on the DPIA token (not a
+    // bare "assessment", which the console's review-command path owns), so it
+    // doesn't collide with the playbook-review flow.
+    trigger: /\bdpia\b|\bdata protection impact assessment\b|\bprivacy impact assessment\b|\bimpact assessment\b[^.]{0,20}\b(?:for|on|of|before)\b/i,
+    build: (t) => [
+      { toolId: "privacy.dpia.create", title: "Open the DPIA", request: t, dependsOn: null },
+    ],
+  },
+  {
+    key: "ropa",
+    label: "Record of processing (ROPA)",
+    // "Register a new processing activity." Article-30 record.
+    trigger: /\bropa\b|\brecord of processing\b|\bprocessing activit(?:y|ies)\b|\bregister (?:a |an |the |new )?(?:data )?processing\b|\barticle[\s-]?30 record\b/i,
+    build: (t) => [
+      { toolId: "privacy.ropa.create", title: "Register the processing activity", request: t, dependsOn: null },
+    ],
+  },
 ];
 
 /**
