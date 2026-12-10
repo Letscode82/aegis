@@ -186,6 +186,20 @@ export const SPINE_RECIPES: SpineRecipe[] = [
       { toolId: "privacy.ropa.create", title: "Register the processing activity", request: t, dependsOn: null },
     ],
   },
+  {
+    key: "invoice-review",
+    label: "Counsel invoice review → approval",
+    // "Review and approve the Acme counsel invoice." The review step runs the
+    // AI + billing-guideline audit; the approve step (a separate human Approve)
+    // books it at the reviewed amount. Both target the same invoice (picker →
+    // chain). looksLikeReviewCommand now excludes invoice/spend wording so a
+    // leading "review ... invoice" reaches this plan, not the contract-review flow.
+    trigger: /\b(approve|audit|scrub|process|pay|review)\b[^.]{0,36}\b(invoices?|counsel (?:bill|fee|invoice)s?|legal (?:bill|spend|invoice)s?)\b|\b(invoices?|counsel (?:bill|invoice)s?)\b[^.]{0,36}\b(approv\w*|audit|scrub|review\w*)\b/i,
+    build: (t) => [
+      { toolId: "spend.invoice.review", title: "Run the billing-guideline review", request: t, dependsOn: null },
+      { toolId: "spend.invoice.approve", title: "Approve at the reviewed amount", request: t, dependsOn: 0 },
+    ],
+  },
 ];
 
 /**

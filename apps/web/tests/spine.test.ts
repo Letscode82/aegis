@@ -23,6 +23,8 @@ const KNOWN_TOOL_IDS = new Set([
   "privacy.incident.notify",
   "privacy.dpia.create",
   "privacy.ropa.create",
+  "spend.invoice.review",
+  "spend.invoice.approve",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -162,6 +164,21 @@ describe("ONE Legal spine recipes", () => {
     for (const text of ["Register a new processing activity for marketing", "Add a ROPA entry for the CRM", "Create an Article 30 record of processing"]) {
       expect(detectSpineRecipe(text)?.key, text).toBe("ropa");
     }
+  });
+
+  it("recognises counsel invoice review → approval", () => {
+    const inv = [
+      "Review and approve the Acme counsel invoice",
+      "Audit this counsel bill",
+      "Approve the outside-counsel invoice for the Zenith matter",
+    ];
+    for (const text of inv) expect(detectSpineRecipe(text)?.key, text).toBe("invoice-review");
+  });
+
+  it("the invoice chain reviews then approves the same invoice", () => {
+    const steps = detectSpine("Review and approve the Acme counsel invoice")!;
+    expect(steps.map((s) => s.toolId)).toEqual(["spend.invoice.review", "spend.invoice.approve"]);
+    expect(steps[1]!.dependsOn).toBe(0);
   });
 
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {

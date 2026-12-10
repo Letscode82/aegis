@@ -27,7 +27,7 @@ import {
   markRenewalNoticeSent,
 } from "@aegis/contracts";
 import { createDsarRequest, createIncident, markRegulatorNotified, createAssessment, createRopa } from "@aegis/privacy";
-import { runAndPersistReview } from "@aegis/spend";
+import { runAndPersistReview, approveInvoice } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
 import { prisma, logAudit, ReviewSetOrigin } from "@aegis/db";
 import { recordGovernedActionTicket } from "@aegis/intake/governed";
@@ -395,6 +395,21 @@ const renewalNotice: OneLegalTool<ContractOnlyArgs> = {
   },
 };
 
+const invoiceApprove: OneLegalTool<InvoiceArgs> = {
+  id: "spend.invoice.approve",
+  label: "Approve the invoice",
+  kind: "write",
+  permission: Permission.SpendApproveInvoice,
+  resourceType: "Invoice",
+  needsTarget: { kind: "invoice", label: "Invoice" },
+  deriveArgs: (_text, targetId) => ({ invoiceId: targetId || "" }),
+  summary: () => "Approve the invoice at the reviewed amount — folds in approved AI judgment reductions and advances the matter budget",
+  run: async (args, user) => {
+    await approveInvoice(user.organizationId, args.invoiceId, user.id);
+    return { resourceId: args.invoiceId, resourceLabel: args.invoiceId.slice(0, 8), label: "Invoice approved", navigate: "spend" };
+  },
+};
+
 // --- Cross-module demo-spine tools (OL-7) ---------------------------------
 // These power the "Acme served us → matter → hold → review → notice" governed
 // spine. They act ON a resource produced by an earlier spine step (chained),
@@ -487,6 +502,7 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [ropaCreate.id]: ropaCreate as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
+  [invoiceApprove.id]: invoiceApprove as OneLegalTool<unknown>,
   [reviewStart.id]: reviewStart as OneLegalTool<unknown>,
   [legalHoldNotice.id]: legalHoldNotice as OneLegalTool<unknown>,
 };
