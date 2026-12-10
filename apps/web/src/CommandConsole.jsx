@@ -361,6 +361,7 @@ function taskDot(task) {
 
 // Picker for a tool that acts on an existing resource (e.g. choose the matter
 // a legal hold attaches to). Fetches options lazily from /targets.
+const TARGET_NOUN = { matter: "matter", invoice: "invoice", hold: "legal hold", contract: "contract" };
 function TargetPicker({ kind, value, onChange }) {
   const [opts, setOpts] = useState(null);
   useEffect(() => {
@@ -368,9 +369,10 @@ function TargetPicker({ kind, value, onChange }) {
     fetch(`/api/one-legal/targets?kind=${encodeURIComponent(kind)}`).then((r) => r.json()).then((d) => { if (live) setOpts(d.ok ? (d.items || []) : []); }).catch(() => { if (live) setOpts([]); });
     return () => { live = false; };
   }, [kind]);
+  const noun = TARGET_NOUN[kind] || "item";
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} style={{ width: "100%", marginBottom: 10, background: C.cd, border: `1px solid ${C.brL}`, borderRadius: 8, color: C.t1, fontFamily: F, fontSize: 12.5, padding: "8px 10px" }}>
-      <option value="">{opts === null ? "Loading…" : opts.length ? "Select a matter…" : "No matters found"}</option>
+      <option value="">{opts === null ? "Loading…" : opts.length ? `Select a ${noun}…` : `No ${noun}s found`}</option>
       {(opts || []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
     </select>
   );

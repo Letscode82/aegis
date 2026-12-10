@@ -99,6 +99,20 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "renewal",
+    label: "Contract renewal / auto-renewal-trap",
+    // The GC is dealing with an upcoming (auto-)renewal and wants to record an
+    // explicit decision — the auto-renewal-trap safeguard. Requires a renewal
+    // ACTION/decision cue (auto-renews, don't renew, renegotiate, non-renewal),
+    // NOT a bare "renewals" noun — so an operational query like "renewals due
+    // this month" stays a question/answer, not a plan.
+    trigger: /\bauto.?renew(?:s|al|ed|ing)?\b|\bevergreen\b|\b(?:do ?n'?t|don'?t|do not|decide not to|choose not to|opt not to|not to)\s+renew\b|\bnon[-\s]?renew\w*\b|\brenegotiat\w*\b|\brenewal\b[^.]{0,30}\b(?:decision|trap|notice|window|deadline)\b|\brenew\b[^.]{0,24}\b(?:or not|or renegotiate|or walk away|before (?:the )?(?:deadline|expiry|renewal))\b|\blet (?:it|the [\w ]{0,24}?) (?:lapse|expire)\b/i,
+    build: (t) => [
+      { toolId: "contracts.renewal.decision", title: "Record the renewal decision", request: t, dependsOn: null },
+      { toolId: "contracts.renewal.notice", title: "Record the non-renewal / renewal notice", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "ip-enforcement",
     label: "IP / trademark enforcement",
     // Someone is infringing / counterfeiting / misusing our brand or mark.

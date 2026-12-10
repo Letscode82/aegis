@@ -9,6 +9,7 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { assertAndAudit } from "../../../lib/authz";
 import { listMattersByOrganization } from "@aegis/matter";
 import { getSpendOverview } from "@aegis/spend";
+import { getContractsOverview } from "@aegis/contracts";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET") {
@@ -30,6 +31,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await assertAndAudit(user, Permission.SpendReadAll, { route: "one-legal.targets" });
       const overview = await getSpendOverview(user.organizationId);
       const items = (overview.invoices || []).map((i) => ({ id: i.id, label: `${i.vendorName} · ${i.currency} ${i.amount} · ${i.status}` }));
+      return res.status(200).json({ ok: true, items });
+    }
+    if (kind === "contract") {
+      await assertAndAudit(user, Permission.ContractsReadAll, { route: "one-legal.targets" });
+      const overview = await getContractsOverview(user.organizationId);
+      const items = (overview.contracts || []).map((c) => ({
+        id: c.id,
+        label: `${c.title}${c.counterpartyName ? " · " + c.counterpartyName : ""} · ${c.type} · ${c.status}`,
+      }));
       return res.status(200).json({ ok: true, items });
     }
     return res.status(400).json({ ok: false, error: `Unknown target kind: ${kind}` });
