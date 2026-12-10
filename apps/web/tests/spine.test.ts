@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { detectSpine, detectSpineRecipe, SPINE_RECIPES } from "../lib/one-legal/spine";
+import { contractCreationType } from "../lib/one-legal/creation-routing";
 
 // The governed tool ids registered in lib/one-legal/tools.ts. Kept as a static
 // allowlist so this test stays lightweight (importing the real TOOLS registry
@@ -12,6 +13,9 @@ const KNOWN_TOOL_IDS = new Set([
   "spend.invoice.review",
   "matter.review.start",
   "matter.legalhold.notice",
+  "contracts.review.start",
+  "contracts.submit-approval",
+  "contracts.sign.request",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -27,6 +31,49 @@ describe("ONE Legal spine recipes", () => {
     for (const [text, key] of cases) {
       expect(detectSpineRecipe(text)?.key, text).toBe(key);
     }
+  });
+
+  it("recognises the end-to-end contract lifecycle intent", () => {
+    const clm = [
+      "Take our NDA with Acme all the way to signature",
+      "Run the full contract lifecycle on the Zenith MSA",
+      "Push this agreement through approval and signing",
+      "Get this NDA drafted, reviewed, approved and signed",
+      "Move the services agreement from draft to execution",
+    ];
+    for (const text of clm) expect(detectSpineRecipe(text)?.key, text).toBe("clm-lifecycle");
+  });
+
+  it("the CLM lifecycle spine never fights the intake NDA/Contract ladder", () => {
+    // A plain creation request must stay on the intake ladder (contractCreationType
+    // is non-null → the client gate files it before spine detection runs) and must
+    // NOT match the lifecycle spine.
+    for (const create of ["Draft an NDA for Acme", "Create a mutual MSA", "Prepare a DPA for the vendor"]) {
+      expect(contractCreationType(create), create).not.toBeNull();
+      expect(detectSpineRecipe(create)?.key, create).not.toBe("clm-lifecycle");
+    }
+    // The lifecycle phrases must be reachable: contractCreationType stays null so
+    // the gate falls through to spine detection.
+    for (const life of [
+      "Take our NDA all the way to signature",
+      "Run the full contract lifecycle on the Zenith MSA",
+      "Get this NDA drafted, reviewed, approved and signed",
+    ]) {
+      expect(contractCreationType(life), life).toBeNull();
+      expect(detectSpineRecipe(life)?.key, life).toBe("clm-lifecycle");
+    }
+  });
+
+  it("the CLM lifecycle chain targets the drafted contract at each step", () => {
+    const steps = detectSpine("Take our NDA all the way to signature")!;
+    expect(steps.map((s) => s.toolId)).toEqual([
+      "contracts.draft",
+      "contracts.review.start",
+      "contracts.submit-approval",
+      "contracts.sign.request",
+    ]);
+    expect(steps[0]!.dependsOn).toBeNull();
+    for (const s of steps.slice(1)) expect(s.dependsOn).toBe(0);
   });
 
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {

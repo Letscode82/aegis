@@ -269,6 +269,10 @@ function looksCompound(text) {
 // requests stay on the instant path.
 function looksToolish(text) {
   const t = text.trim().toLowerCase();
+  // A recognised governed spine is tool-y by definition — keep this in sync
+  // with the server so a lifecycle/compound request classifies as "file"
+  // (and plans) rather than being read as an operational question.
+  if (detectSpineRecipe(text)) return true;
   return /\b(open|start|create|file|spin up)\b[^.]*\bmatter\b/.test(t) || /\bmatter\b[^.]*\b(for|on)\b/.test(t) || /\b(sued|lawsuit|litigation matter)\b/.test(t)
     || /\b(draft|create|prepare|author|generate|write|new)\b[^.]*\b(nda|msa|sow|dpa|contract|agreement|licen[cs]e)\b/.test(t)
     || /\bdsar\b|data subject (access|request|erasure)|right to (be forgotten|erasure|access)|(access|erasure|deletion) request/.test(t)

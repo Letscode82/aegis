@@ -82,6 +82,23 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "clm-lifecycle",
+    label: "Contract lifecycle (draft → review → approve → sign)",
+    // The whole-journey intent: "take this NDA all the way to signature", "run
+    // the full contract lifecycle", "from draft to signed", "get it drafted,
+    // reviewed, approved and signed". Deliberately does NOT fire on a plain
+    // "draft an NDA" — that stays on the intake NDA/Contract ladder
+    // (contractCreationType, which the client gate checks first). This spine is
+    // the explicit, end-to-end CLM route the GC drives from the one window.
+    trigger: /\b(end.?to.?end|full|complete|entire|whole)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\b(life.?cycle|process|workflow|journey|approval|signature|signing|signed)\b|\b(take|run|push|move|carry|put|send)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,72}\b(all the way|through (?:approval|review|signing|sign.?off|execution|the (?:approval )?(?:ladder|lifecycle|process))|to (?:signature|signing|execution|signed|sign.?off|approval))\b|\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\bfrom draft(?:ing)? (?:to|through|and) (?:signature|signing|execution|signed|sign.?off|approval)\b|\bdraft(?:ed)?\b[^.]{0,48}\breview(?:ed)?\b[^.]{0,48}\b(?:approv|sign)/i,
+    build: (t) => [
+      { toolId: "contracts.draft", title: "Draft it on our paper", request: t, dependsOn: null },
+      { toolId: "contracts.review.start", title: "Review it against our playbook", request: t, dependsOn: 0 },
+      { toolId: "contracts.submit-approval", title: "Route it for approval", request: t, dependsOn: 0 },
+      { toolId: "contracts.sign.request", title: "Send it for signature", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "ip-enforcement",
     label: "IP / trademark enforcement",
     // Someone is infringing / counterfeiting / misusing our brand or mark.
