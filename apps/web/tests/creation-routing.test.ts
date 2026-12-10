@@ -103,4 +103,14 @@ describe("looksLikeReviewCommand", () => {
       expect(looksLikeReviewCommand(t), t).toBe(false);
     }
   });
+
+  it("does not claim an invoice/spend review (that is the Spend invoice path)", () => {
+    for (const t of [
+      "review and approve the Acme counsel invoice",
+      "review this counsel bill",
+      "audit the legal spend invoice",
+    ]) {
+      expect(looksLikeReviewCommand(t), t).toBe(false);
+    }
+  });
 });

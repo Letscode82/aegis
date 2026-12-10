@@ -59,10 +59,15 @@ export function contractCreationType(text: string | null | undefined): ContractC
 // unit-tested, alongside the other console routing predicates.
 const REVIEW_VERB_RE = /^\s*(please\s+)?(review|re-?review|redline|vet|assess)\b/i;
 const REVIEW_PHRASE_RE = /\b(run|do|give\s+me)\s+(a|an|the)?\s*(playbook\s+)?(review|redline|assessment)\b/i;
+// A "review" that is explicitly about an invoice / counsel bill / legal spend is
+// the Spend invoice-review path (AI + billing-guideline audit), NOT a contract
+// playbook review — so the console must not divert it to the graded-document flow.
+const SPEND_REVIEW_RE = /\b(invoices?|counsel (?:bill|fee|invoice)s?|legal spend|billing guidelines?)\b/i;
 
 /** True when the user is explicitly asking to review / redline the document. */
 export function looksLikeReviewCommand(text: string | null | undefined): boolean {
   const t = String(text || "").trim();
   if (!t) return false;
+  if (SPEND_REVIEW_RE.test(t)) return false;
   return REVIEW_VERB_RE.test(t) || REVIEW_PHRASE_RE.test(t);
 }
