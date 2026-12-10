@@ -26,7 +26,7 @@ import {
   recordRenewalDecision,
   markRenewalNoticeSent,
 } from "@aegis/contracts";
-import { createDsarRequest, createIncident, markRegulatorNotified } from "@aegis/privacy";
+import { createDsarRequest, createIncident, markRegulatorNotified, createAssessment, createRopa } from "@aegis/privacy";
 import { runAndPersistReview } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
 import { prisma, logAudit, ReviewSetOrigin } from "@aegis/db";
@@ -275,6 +275,41 @@ const incidentNotify: OneLegalTool<IncidentNotifyArgs> = {
   },
 };
 
+// DPIA / privacy assessment (Privacy path). Opens a DRAFT DPIA from the
+// seeded template — the human fills the answers + approves in Privacy.
+interface DpiaArgs { title: string; subject: string }
+
+const dpiaCreate: OneLegalTool<DpiaArgs> = {
+  id: "privacy.dpia.create",
+  label: "Open a DPIA",
+  kind: "write",
+  permission: Permission.PrivacyDpiaRead,
+  resourceType: "PrivacyAssessment",
+  deriveArgs: (text) => ({ title: `DPIA — ${inferTitle(text)}`.slice(0, 180), subject: text.replace(/\s+/g, " ").trim().slice(0, 300) }),
+  summary: (args) => `Open a DRAFT DPIA — "${args.title}" (template questions ready; complete + approve in Privacy)`,
+  run: async (args, user) => {
+    const a = await createAssessment(user.organizationId, { type: "DPIA", title: args.title, subject: args.subject }, user.id);
+    return { resourceId: a.id, resourceLabel: a.title || a.id, label: "DPIA", navigate: "privacy" };
+  },
+};
+
+// ROPA entry (Article 30 record of processing).
+interface RopaArgs { name: string }
+
+const ropaCreate: OneLegalTool<RopaArgs> = {
+  id: "privacy.ropa.create",
+  label: "Register a processing activity",
+  kind: "write",
+  permission: Permission.PrivacyDpiaRead,
+  resourceType: "DataProcessingActivity",
+  deriveArgs: (text) => ({ name: inferTitle(text).slice(0, 180) }),
+  summary: (args) => `Register an Article-30 record of processing — "${args.name}" (fill lawful basis, retention + data types in Privacy)`,
+  run: async (args, user) => {
+    const r = await createRopa(user.organizationId, { name: args.name }, user.id);
+    return { resourceId: r.id, resourceLabel: r.name || r.id, label: "ROPA entry", navigate: "privacy" };
+  },
+};
+
 interface HoldArgs { matterId: string; title: string; scopeDescription: string }
 
 const legalHoldCreate: OneLegalTool<HoldArgs> = {
@@ -448,6 +483,8 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [dsarCreate.id]: dsarCreate as OneLegalTool<unknown>,
   [incidentCreate.id]: incidentCreate as OneLegalTool<unknown>,
   [incidentNotify.id]: incidentNotify as OneLegalTool<unknown>,
+  [dpiaCreate.id]: dpiaCreate as OneLegalTool<unknown>,
+  [ropaCreate.id]: ropaCreate as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
   [reviewStart.id]: reviewStart as OneLegalTool<unknown>,

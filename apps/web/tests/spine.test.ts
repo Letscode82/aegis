@@ -21,6 +21,8 @@ const KNOWN_TOOL_IDS = new Set([
   "contracts.renewal.notice",
   "privacy.incident.create",
   "privacy.incident.notify",
+  "privacy.dpia.create",
+  "privacy.ropa.create",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -153,6 +155,15 @@ describe("ONE Legal spine recipes", () => {
     }
   });
 
+  it("recognises DPIA and ROPA privacy actions", () => {
+    for (const text of ["Run a DPIA for the new analytics tool", "We need a data protection impact assessment for the HR platform", "Create a DPIA before launch"]) {
+      expect(detectSpineRecipe(text)?.key, text).toBe("dpia");
+    }
+    for (const text of ["Register a new processing activity for marketing", "Add a ROPA entry for the CRM", "Create an Article 30 record of processing"]) {
+      expect(detectSpineRecipe(text)?.key, text).toBe("ropa");
+    }
+  });
+
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {
     const fallThrough = [
       "Create a mutual NDA for Acme Corp",
@@ -169,7 +180,7 @@ describe("ONE Legal spine recipes", () => {
   it("every step of every recipe references a real governed tool", () => {
     for (const recipe of SPINE_RECIPES) {
       const steps = recipe.build("Sample situation text for the plan.");
-      expect(steps.length, recipe.key).toBeGreaterThanOrEqual(2);
+      expect(steps.length, recipe.key).toBeGreaterThanOrEqual(1);
       for (const step of steps) {
         expect(KNOWN_TOOL_IDS.has(step.toolId), `${recipe.key} → ${step.toolId}`).toBe(true);
         // A dependsOn must point at an earlier step.
