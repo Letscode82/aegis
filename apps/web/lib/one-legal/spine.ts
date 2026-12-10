@@ -72,6 +72,20 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "regulatory-impact",
+    label: "New-regulation impact assessment",
+    // A new/changed law or regulation to assess — "the EU AI Act takes effect
+    // next quarter, assess our obligations." Open a REGULATORY matter and a
+    // tracking task to assign an owner. Placed BEFORE the regulatory-notice
+    // recipe and keyed on new-regulation cues (NOT a bare "regulatory", which
+    // the notice recipe owns) so a show-cause / tax notice still routes there.
+    trigger: /\bnew\b[^.]{0,30}\b(?:regulation|law|rule|directive|statute|regulatory (?:obligation|requirement|change)|compliance (?:obligation|requirement))\b|\bregulatory (?:change|update|impact|horizon[\s-]?scan\w*)\b|\b(?:regulation|law|rule|directive|act|obligation)\b[^.]{0,32}\b(?:comes? into force|enters? into force|takes? effect|coming into force|effective date)\b|\b(?:comes? into force|takes? effect)\b[^.]{0,32}\b(?:regulation|law|rule|act|directive|obligation)\b|\b(?:eu ai act|dpdp act|\bdora\b|\bcsrd\b|basel\s+(?:iii|iv))\b|\bimpact (?:assessment|analysis)\b[^.]{0,24}\b(?:regulation|law|rule|obligation|directive)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the regulatory matter", request: `Regulatory obligation impact assessment: ${t}`, dependsOn: null },
+      { toolId: "matter.task.create", title: "Assess the obligation & assign an owner", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "regulatory",
     label: "Regulatory / tax notice response",
     // An authority issued a show-cause, GST/tax demand, assessment, penalty or
