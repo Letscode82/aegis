@@ -13,6 +13,7 @@ const KNOWN_TOOL_IDS = new Set([
   "spend.invoice.review",
   "matter.review.start",
   "matter.legalhold.notice",
+  "matter.investigation.start",
   "contracts.review.start",
   "contracts.submit-approval",
   "contracts.sign.request",
@@ -33,6 +34,30 @@ describe("ONE Legal spine recipes", () => {
     for (const [text, key] of cases) {
       expect(detectSpineRecipe(text)?.key, text).toBe(key);
     }
+  });
+
+  it("recognises an internal investigation (and wins over litigation's broad 'complaint')", () => {
+    const inv = [
+      "A whistleblower alleges the CFO approved fake vendor invoices.",
+      "Launch an internal investigation into procurement kickbacks.",
+      "We received an ethics hotline complaint about expense fraud.",
+      "Investigate the executive misconduct allegation.",
+    ];
+    for (const text of inv) expect(detectSpineRecipe(text)?.key, text).toBe("investigation");
+    // A plain lawsuit (no investigation cue) still takes the litigation route.
+    expect(detectSpineRecipe("We've been served with a complaint by Acme")?.key).toBe("litigation");
+  });
+
+  it("the investigation chain opens the matter then preserves + reviews + notifies", () => {
+    const steps = detectSpine("Launch an internal investigation into kickbacks")!;
+    expect(steps.map((s) => s.toolId)).toEqual([
+      "matter.investigation.start",
+      "matter.legalhold.create",
+      "matter.review.start",
+      "matter.legalhold.notice",
+    ]);
+    expect(steps[0]!.dependsOn).toBeNull();
+    expect(steps[3]!.dependsOn).toBe(1);
   });
 
   it("recognises the end-to-end contract lifecycle intent", () => {

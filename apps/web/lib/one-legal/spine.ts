@@ -43,6 +43,22 @@ export interface SpineRecipe {
 // regulator.
 export const SPINE_RECIPES: SpineRecipe[] = [
   {
+    key: "investigation",
+    label: "Internal investigation",
+    // A whistleblower report / misconduct allegation / fraud referral. Placed
+    // BEFORE litigation because the litigation trigger's broad "complaint" term
+    // would otherwise swallow a "whistleblower complaint" — an investigation is
+    // its own route. Requires an investigation-specific cue, so a plain
+    // "we've been sued / a complaint was served" still takes the litigation route.
+    trigger: /\bwhistleblow\w*|\binternal investigation\b|\bmisconduct\b|\bwrongdoing\b|\bembezzl\w*|\bkickback\b|\bbribery\b|\bethics (?:complaint|violation|hotline|concern)\b|\ballegation[s]?\b|\bcode of conduct\b|\b(?:investigate|investigating|look into)\b[^.]{0,36}\b(?:employee|executive|cfo|ceo|vendor|fraud|misconduct|complaint|claim|allegation|matter|expense|procurement)\b/i,
+    build: (t) => [
+      { toolId: "matter.investigation.start", title: "Open the investigation", request: t, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Preserve the relevant records", request: `Preserve all documents and data relevant to the investigation: ${t}`, dependsOn: 0 },
+      { toolId: "matter.review.start", title: "Collect & review the records", request: t, dependsOn: 0 },
+      { toolId: "matter.legalhold.notice", title: "Notify the custodians", request: t, dependsOn: 1 },
+    ],
+  },
+  {
     key: "litigation",
     label: "Litigation response",
     // We've been served / sued / a complaint landed.
