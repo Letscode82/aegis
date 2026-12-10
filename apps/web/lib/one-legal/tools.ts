@@ -26,7 +26,7 @@ import {
   recordRenewalDecision,
   markRenewalNoticeSent,
 } from "@aegis/contracts";
-import { createDsarRequest } from "@aegis/privacy";
+import { createDsarRequest, createIncident, markRegulatorNotified } from "@aegis/privacy";
 import { runAndPersistReview } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
 import { prisma, logAudit, ReviewSetOrigin } from "@aegis/db";
@@ -39,7 +39,7 @@ export interface ToolResult { resourceId: string; resourceLabel: string; label: 
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
  *  passes the chosen id back as `targetId`. */
-export interface ToolTarget { kind: "matter" | "invoice" | "hold" | "contract"; label: string }
+export interface ToolTarget { kind: "matter" | "invoice" | "hold" | "contract" | "incident"; label: string }
 export interface OneLegalTool<A> {
   id: string;
   label: string;
@@ -65,6 +65,7 @@ const MATTER_TYPE_RULES: Array<[RegExp, MatterType]> = [
   [/\b(merger|acquisition|m&a|divestiture)\b/i, "MA"],
   [/\b(investigat|whistleblow|misconduct)\b/i, "INVESTIGATION"],
   [/\b(regulat|compliance|sanction)\b/i, "REGULATORY"],
+  [/\b(breach|ransomware|cyber|exfiltrat|data (?:leak|exposure)|hacked|exposed)\b/i, "INVESTIGATION"],
   [/\b(contract|vendor|msa|nda|transaction|deal|procurement|saas)\b/i, "TRANSACTIONAL"],
 ];
 function inferMatterType(text: string): MatterType {
@@ -230,6 +231,47 @@ const dsarCreate: OneLegalTool<DsarArgs> = {
       { id: user.id, type: "USER" },
     );
     return { resourceId: d.id, resourceLabel: d.id, label: `DSAR · ${args.requestType}`, navigate: "privacy" };
+  },
+};
+
+// Data breach / cyber incident (Privacy & Cyber path). The incident starts the
+// 72-hour regulator clock; markRegulatorNotified later stops it.
+function inferIncidentSeverity(text: string): "HIGH" | "CRITICAL" {
+  const t = (text || "").toLowerCase();
+  if (/ransomware|exfiltrat|nation.?state|\bmass\b|million|hundred thousand|\b\d{5,}\b|all (?:customer|user|patient|employee) (?:records|data)|critical|catastroph/.test(t)) return "CRITICAL";
+  return "HIGH";
+}
+
+interface IncidentArgs { severity: "HIGH" | "CRITICAL"; description: string }
+
+const incidentCreate: OneLegalTool<IncidentArgs> = {
+  id: "privacy.incident.create",
+  label: "Open a privacy/cyber incident",
+  kind: "write",
+  permission: Permission.PrivacyIncidentRespond,
+  resourceType: "PrivacyIncident",
+  deriveArgs: (text) => ({ severity: inferIncidentSeverity(text), description: text.replace(/\s+/g, " ").trim().slice(0, 1000) }),
+  summary: (args) => `Open a ${args.severity} privacy/cyber incident — starts the regulator notification clock (GDPR Art. 33: 72 hours)`,
+  run: async (args, user) => {
+    const inc = await createIncident(user.organizationId, { severity: args.severity, description: args.description }, user.id);
+    return { resourceId: inc.id, resourceLabel: `Incident ${inc.id.slice(0, 8)} · ${args.severity}`, label: "Privacy incident", navigate: "privacy" };
+  },
+};
+
+interface IncidentNotifyArgs { incidentId: string }
+
+const incidentNotify: OneLegalTool<IncidentNotifyArgs> = {
+  id: "privacy.incident.notify",
+  label: "Record the regulator notification",
+  kind: "write",
+  permission: Permission.PrivacyIncidentRespond,
+  resourceType: "PrivacyIncident",
+  needsTarget: { kind: "incident", label: "Incident" },
+  deriveArgs: (_text, targetId) => ({ incidentId: targetId || "" }),
+  summary: () => "Record that the supervisory authority was notified — stops the 72-hour clock and chain-seals the defensible fact",
+  run: async (args, user) => {
+    const inc = await markRegulatorNotified(user.organizationId, args.incidentId, user.id);
+    return { resourceId: inc.id, resourceLabel: `Incident ${inc.id.slice(0, 8)}`, label: "Regulator notified", navigate: "privacy" };
   },
 };
 
@@ -404,6 +446,8 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [renewalDecision.id]: renewalDecision as OneLegalTool<unknown>,
   [renewalNotice.id]: renewalNotice as OneLegalTool<unknown>,
   [dsarCreate.id]: dsarCreate as OneLegalTool<unknown>,
+  [incidentCreate.id]: incidentCreate as OneLegalTool<unknown>,
+  [incidentNotify.id]: incidentNotify as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
   [reviewStart.id]: reviewStart as OneLegalTool<unknown>,

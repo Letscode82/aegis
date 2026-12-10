@@ -86,6 +86,20 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "breach",
+    label: "Data breach / cyber incident response",
+    // A data breach / ransomware / records-exposed event. The incident starts
+    // the 72-hour regulator clock; the plan preserves evidence and records the
+    // regulator notification. Privacy & Cyber + Matter + Legal Hold.
+    trigger: /\b(data breach|security breach|breach of (?:data|security|personal data)|ransomware|cyber[\s-]?attack|cyber[\s-]?incident|data (?:leak|exposure|exfiltration)|exfiltrat\w*|records (?:were |have been )?(?:exposed|leaked|stolen)|personal data (?:was |were |has been )?(?:exposed|leaked|stolen|compromised)|\bhacked\b|unauthori[sz]ed access|security incident)\b/i,
+    build: (t) => [
+      { toolId: "privacy.incident.create", title: "Open the incident (72-hour clock)", request: t, dependsOn: null },
+      { toolId: "matter.create", title: "Open the response matter", request: `Data breach / cyber incident response: ${t}`, dependsOn: null },
+      { toolId: "matter.legalhold.create", title: "Preserve the evidence", request: `Preserve all documents, logs and data relevant to the incident: ${t}`, dependsOn: 1 },
+      { toolId: "privacy.incident.notify", title: "Record the regulator notification", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "mna",
     label: "M&A / due-diligence kickoff",
     // We're acquiring / merging / running diligence on a target.

@@ -361,7 +361,7 @@ function taskDot(task) {
 
 // Picker for a tool that acts on an existing resource (e.g. choose the matter
 // a legal hold attaches to). Fetches options lazily from /targets.
-const TARGET_NOUN = { matter: "matter", invoice: "invoice", hold: "legal hold", contract: "contract" };
+const TARGET_NOUN = { matter: "matter", invoice: "invoice", hold: "legal hold", contract: "contract", incident: "incident" };
 function TargetPicker({ kind, value, onChange }) {
   const [opts, setOpts] = useState(null);
   useEffect(() => {
