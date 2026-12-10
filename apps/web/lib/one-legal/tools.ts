@@ -17,7 +17,7 @@
  * hold, DSAR, contract-draft tools follow the same shape.
  */
 import { Permission, type AuthUser } from "@aegis/auth";
-import { createMatter, createLegalHold, issueNotice, listNoticeTemplates, type MatterType } from "@aegis/matter";
+import { createMatter, createInvestigation, createLegalHold, issueNotice, listNoticeTemplates, type MatterType } from "@aegis/matter";
 import {
   authorContractFromTemplate,
   startContractReview,
@@ -325,6 +325,28 @@ const renewalNotice: OneLegalTool<ContractOnlyArgs> = {
 // through the spine planner, where the target is supplied by the prior step's
 // result rather than a manual picker.
 
+// Investigation kickoff (INV path). Creates a Matter of type INVESTIGATION plus
+// its companion Investigation row (AI-extracted issues + draft plan) in one
+// call. Produces the matter id so the preserve/review steps chain off it.
+interface InvestigationArgs { title: string; sourceText: string }
+
+const investigationStart: OneLegalTool<InvestigationArgs> = {
+  id: "matter.investigation.start",
+  label: "Open an investigation",
+  kind: "write",
+  permission: Permission.MatterCreate,
+  resourceType: "Matter",
+  deriveArgs: (text) => ({ title: inferTitle(text), sourceText: text.replace(/\s+/g, " ").trim() }),
+  summary: (args) => `Open an INVESTIGATION matter + workup — "${args.title}" (extracts the issues + a draft plan from the allegation)`,
+  run: async (args, user) => {
+    const inv = await createInvestigation(
+      { title: args.title, sourceText: args.sourceText },
+      { id: user.id, organizationId: user.organizationId },
+    );
+    return { resourceId: inv.matterId, resourceLabel: inv.matterNumber || inv.matterTitle || inv.matterId, label: "Investigation", navigate: "matters" };
+  },
+};
+
 interface ReviewStartArgs { matterId: string; name: string; query: string }
 
 const reviewStart: OneLegalTool<ReviewStartArgs> = {
@@ -374,6 +396,7 @@ const legalHoldNotice: OneLegalTool<HoldNoticeArgs> = {
 // The registry. Keyed by tool id.
 export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [matterCreate.id]: matterCreate as OneLegalTool<unknown>,
+  [investigationStart.id]: investigationStart as OneLegalTool<unknown>,
   [contractDraft.id]: contractDraft as OneLegalTool<unknown>,
   [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
   [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
