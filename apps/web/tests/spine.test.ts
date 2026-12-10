@@ -19,6 +19,8 @@ const KNOWN_TOOL_IDS = new Set([
   "contracts.sign.request",
   "contracts.renewal.decision",
   "contracts.renewal.notice",
+  "privacy.incident.create",
+  "privacy.incident.notify",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -101,6 +103,28 @@ describe("ONE Legal spine recipes", () => {
     ]);
     expect(steps[0]!.dependsOn).toBeNull();
     for (const s of steps.slice(1)) expect(s.dependsOn).toBe(0);
+  });
+
+  it("recognises a data breach / cyber incident", () => {
+    const breach = [
+      "We had a data breach — 50,000 customer records exposed.",
+      "Ransomware hit our systems overnight.",
+      "Personal data was leaked by a third-party vendor.",
+      "We detected unauthorised access to the HR database.",
+    ];
+    for (const text of breach) expect(detectSpineRecipe(text)?.key, text).toBe("breach");
+  });
+
+  it("the breach chain opens the incident + matter, preserves, then records notification", () => {
+    const steps = detectSpine("We had a data breach — 50,000 records exposed")!;
+    expect(steps.map((s) => s.toolId)).toEqual([
+      "privacy.incident.create",
+      "matter.create",
+      "matter.legalhold.create",
+      "privacy.incident.notify",
+    ]);
+    expect(steps[2]!.dependsOn).toBe(1); // hold targets the matter
+    expect(steps[3]!.dependsOn).toBe(0); // notification targets the incident
   });
 
   it("recognises the renewal / auto-renewal-trap intent", () => {
