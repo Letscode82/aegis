@@ -31,6 +31,7 @@ import { runAndPersistReview, approveInvoice } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
 import { prisma, logAudit, ReviewSetOrigin } from "@aegis/db";
 import { recordGovernedActionTicket } from "@aegis/intake/governed";
+import { screenAgainstSanctions } from "@aegis/intake/sanctions";
 import { createHash } from "crypto";
 import { assertAndAudit } from "../authz";
 
@@ -327,6 +328,45 @@ const legalHoldCreate: OneLegalTool<HoldArgs> = {
   },
 };
 
+// Sanctions / denied-party screening (Risk & vendors path). A governed READ:
+// it runs the OFAC screen and surfaces clear / hit / unavailable. Best-effort
+// name extraction from the request; the screener handles an empty/short name
+// gracefully (returns "unavailable" with a manual-screening note), so it never
+// dead-ends.
+function inferCounterpartyName(text: string): string {
+  const t = (text || "").replace(/\s+/g, " ").trim();
+  // "...onboard/screen/vendor/supplier/counterparty/with/for <Proper Noun ...>"
+  const m = t.match(/\b(?:onboard(?:ing)?|screen|vendor|supplier|counterpart(?:y|ies)|provider|partner|with|for|against)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3}(?:\s+(?:Inc|Incorporated|Corp|Corporation|Ltd|Limited|LLC|LLP|PLC|GmbH|AG|SA|BV|Pte|Pvt|Co))?\.?)/);
+  if (m && m[1]) return m[1].replace(/[.,;:]$/, "").trim().slice(0, 120);
+  // Fallback: first capitalised multi-word proper noun in the text.
+  const p = t.match(/\b([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){1,3})\b/);
+  return p && p[1] ? p[1].trim().slice(0, 120) : "";
+}
+
+interface SanctionsArgs { name: string }
+
+const sanctionsScreen: OneLegalTool<SanctionsArgs> = {
+  id: "risk.sanctions.screen",
+  label: "Screen for sanctions",
+  kind: "read",
+  permission: Permission.RegulatoryRead,
+  resourceType: "SanctionsScreen",
+  deriveArgs: (text) => ({ name: inferCounterpartyName(text) }),
+  summary: (args) => args.name
+    ? `Run an OFAC / denied-party screen on "${args.name}" — clear / hit / unavailable, chain-sealed`
+    : "Run an OFAC / denied-party screen on the counterparty — clear / hit / unavailable, chain-sealed",
+  run: async (args, user) => {
+    const result = await screenAgainstSanctions(args.name, null);
+    const who = args.name || "counterparty";
+    return {
+      resourceId: `sanctions:${who}`.slice(0, 120),
+      resourceLabel: who,
+      label: `Sanctions screen · ${result.status.toUpperCase()}`,
+      navigate: "intake",
+    };
+  },
+};
+
 interface InvoiceArgs { invoiceId: string }
 
 const invoiceReview: OneLegalTool<InvoiceArgs> = {
@@ -503,6 +543,7 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
   [invoiceApprove.id]: invoiceApprove as OneLegalTool<unknown>,
+  [sanctionsScreen.id]: sanctionsScreen as OneLegalTool<unknown>,
   [reviewStart.id]: reviewStart as OneLegalTool<unknown>,
   [legalHoldNotice.id]: legalHoldNotice as OneLegalTool<unknown>,
 };

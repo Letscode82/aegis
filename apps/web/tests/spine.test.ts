@@ -25,6 +25,7 @@ const KNOWN_TOOL_IDS = new Set([
   "privacy.ropa.create",
   "spend.invoice.review",
   "spend.invoice.approve",
+  "risk.sanctions.screen",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -181,12 +182,25 @@ describe("ONE Legal spine recipes", () => {
     expect(steps[1]!.dependsOn).toBe(0);
   });
 
+  it("recognises vendor onboarding and bare sanctions screens", () => {
+    for (const text of ["Onboard Zenith Global as a new vendor", "New supplier onboarding for the logistics provider", "Onboard a new SaaS vendor"]) {
+      expect(detectSpineRecipe(text)?.key, text).toBe("vendor-onboarding");
+    }
+    for (const text of ["Screen Acme Corp for sanctions", "Run an OFAC check on the counterparty", "Is this vendor on a sanctions list?"]) {
+      expect(detectSpineRecipe(text)?.key, text).toBe("sanctions-screen");
+    }
+  });
+
+  it("the vendor-onboarding chain opens a matter, drafts the DPA, and screens", () => {
+    const steps = detectSpine("Onboard Zenith Global as a new vendor")!;
+    expect(steps.map((s) => s.toolId)).toEqual(["matter.create", "contracts.draft", "risk.sanctions.screen"]);
+  });
+
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {
     const fallThrough = [
       "Create a mutual NDA for Acme Corp",
       "Review a third-party MSA before signing",
       "Start a legal hold on the Snowflake matter",
-      "Flag a new vendor for sanctions screening",
       "File a privacy DSAR for a data subject",
       "Draft an SOW for outside counsel",
       "Draft a memo summarizing our data-retention policy",
