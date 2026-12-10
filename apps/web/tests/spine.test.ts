@@ -16,6 +16,8 @@ const KNOWN_TOOL_IDS = new Set([
   "contracts.review.start",
   "contracts.submit-approval",
   "contracts.sign.request",
+  "contracts.renewal.decision",
+  "contracts.renewal.notice",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -76,6 +78,32 @@ describe("ONE Legal spine recipes", () => {
     for (const s of steps.slice(1)) expect(s.dependsOn).toBe(0);
   });
 
+  it("recognises the renewal / auto-renewal-trap intent", () => {
+    const renewal = [
+      "The Acme MSA auto-renews next month — decide whether to renew.",
+      "Don't renew the Zenith subscription.",
+      "We want to renegotiate the services agreement before it renews.",
+      "Let the vendor contract lapse at expiry.",
+      "Handle the renewal decision on the Acme contract.",
+    ];
+    for (const text of renewal) expect(detectSpineRecipe(text)?.key, text).toBe("renewal");
+  });
+
+  it("the renewal spine starts from a contract picker then chains the notice", () => {
+    const steps = detectSpine("Don't renew the Zenith subscription")!;
+    expect(steps.map((s) => s.toolId)).toEqual(["contracts.renewal.decision", "contracts.renewal.notice"]);
+    expect(steps[0]!.dependsOn).toBeNull();
+    expect(steps[1]!.dependsOn).toBe(0);
+  });
+
+  it("does NOT read a renewals operational query as the renewal plan", () => {
+    // These are questions/answers (the client gate answers them); the renewal
+    // recipe must not fire on a bare 'renewals' noun with no decision cue.
+    for (const q of ["How many renewals are due this month?", "Show me renewals due this quarter", "renewals due this month"]) {
+      expect(detectSpineRecipe(q)?.key, q).not.toBe("renewal");
+    }
+  });
+
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {
     const fallThrough = [
       "Create a mutual NDA for Acme Corp",
@@ -92,7 +120,7 @@ describe("ONE Legal spine recipes", () => {
   it("every step of every recipe references a real governed tool", () => {
     for (const recipe of SPINE_RECIPES) {
       const steps = recipe.build("Sample situation text for the plan.");
-      expect(steps.length, recipe.key).toBeGreaterThanOrEqual(3);
+      expect(steps.length, recipe.key).toBeGreaterThanOrEqual(2);
       for (const step of steps) {
         expect(KNOWN_TOOL_IDS.has(step.toolId), `${recipe.key} → ${step.toolId}`).toBe(true);
         // A dependsOn must point at an earlier step.

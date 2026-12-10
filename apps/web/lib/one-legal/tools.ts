@@ -23,6 +23,8 @@ import {
   startContractReview,
   submitContractForApproval,
   requestSignature,
+  recordRenewalDecision,
+  markRenewalNoticeSent,
 } from "@aegis/contracts";
 import { createDsarRequest } from "@aegis/privacy";
 import { runAndPersistReview } from "@aegis/spend";
@@ -265,6 +267,57 @@ const invoiceReview: OneLegalTool<InvoiceArgs> = {
   },
 };
 
+// Renewal decision + non-renewal notice (CLM auto-renewal-trap path). These act
+// on an EXISTING contract: the decision step takes a contract from the picker
+// (dependsOn=null + needsTarget), the notice step chains off it.
+type RenewalDecisionT = "RENEW" | "RENEGOTIATE" | "NON_RENEWAL";
+function inferRenewalDecision(text: string): RenewalDecisionT {
+  const t = (text || "").toLowerCase();
+  if (/\b(do ?n'?t|don'?t|do not|decide not to|choose not to|opt not to|not to)\s+renew\b|\bnon[-\s]?renew\w*|let .{0,24}(?:lapse|expire)|walk away|cancel (?:before|at) (?:renewal|expiry)|exit (?:the )?(?:contract|agreement)\b/.test(t)) return "NON_RENEWAL";
+  if (/\brenegotiat\w*|new terms|re.?negotiat\w*|renegotiate the (?:price|fee|rate|terms)\b/.test(t)) return "RENEGOTIATE";
+  if (/\b(renew|extend|continue|roll over|keep)\b/.test(t)) return "RENEW";
+  return "RENEGOTIATE";
+}
+const RENEWAL_LABEL: Record<RenewalDecisionT, string> = {
+  RENEW: "renew (roll the term forward)",
+  RENEGOTIATE: "renegotiate before renewing",
+  NON_RENEWAL: "not renew (let it lapse at expiry)",
+};
+
+interface RenewalDecisionArgs { contractId: string; decision: RenewalDecisionT }
+
+const renewalDecision: OneLegalTool<RenewalDecisionArgs> = {
+  id: "contracts.renewal.decision",
+  label: "Record the renewal decision",
+  kind: "write",
+  permission: Permission.ContractsApprove,
+  resourceType: "Contract",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (text, targetId) => ({ contractId: targetId || "", decision: inferRenewalDecision(text) }),
+  summary: (args) => `Record the GC's explicit decision to ${RENEWAL_LABEL[args.decision]} — closes the auto-renewal trap and chain-seals it`,
+  run: async (args, user) => {
+    await recordRenewalDecision(user.organizationId, args.contractId, { decision: args.decision }, { id: user.id, type: "USER" });
+    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: `Renewal · ${args.decision}`, navigate: "contracts" };
+  },
+};
+
+interface ContractOnlyArgs { contractId: string }
+
+const renewalNotice: OneLegalTool<ContractOnlyArgs> = {
+  id: "contracts.renewal.notice",
+  label: "Record the renewal notice",
+  kind: "write",
+  permission: Permission.ContractsApprove,
+  resourceType: "Contract",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Record that the (non-)renewal notice was issued to the counterparty — defensible fact + closes the open notice obligation",
+  run: async (args, user) => {
+    await markRenewalNoticeSent(user.organizationId, args.contractId, { id: user.id, type: "USER" });
+    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: "Renewal notice", navigate: "contracts" };
+  },
+};
+
 // --- Cross-module demo-spine tools (OL-7) ---------------------------------
 // These power the "Acme served us → matter → hold → review → notice" governed
 // spine. They act ON a resource produced by an earlier spine step (chained),
@@ -325,6 +378,8 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
   [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
   [contractSignRequest.id]: contractSignRequest as OneLegalTool<unknown>,
+  [renewalDecision.id]: renewalDecision as OneLegalTool<unknown>,
+  [renewalNotice.id]: renewalNotice as OneLegalTool<unknown>,
   [dsarCreate.id]: dsarCreate as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
