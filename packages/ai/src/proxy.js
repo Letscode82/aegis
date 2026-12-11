@@ -13,6 +13,7 @@
  *   - response passthrough
  */
 
+import { resolveModelId } from "./claude.js";
 import { redactMessagesBody, isPIIRedactionEnabled } from "./pii.js";
 import { fetchWithRetry, shouldFallback } from "./retry.js";
 
@@ -78,22 +79,17 @@ export async function handleClaudeRequest(req, res) {
     return res.status(400).json({ error: "Missing request body" });
   }
 
-  // The server is the authority on the model. Two reasons to rewrite it:
-  //   1. ANTHROPIC_MODEL is set — an explicit per-deployment override.
-  //   2. the client sent no model, or a known-DEAD model id — which
-  //      happens when a browser is running a stale cached bundle. The
-  //      retired "claude-sonnet-4-6" id 404s upstream and degrades every
-  //      agent; we must never forward it, even from an old client.
-  // Otherwise the caller's (valid) model is forwarded unchanged.
-  const SAFE_MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5";
-  const DEAD_MODELS = new Set(["claude-sonnet-4-6"]);
+  // The server is the authority on the model (ANTHROPIC_MODEL override + dead-
+  // model guard), resolved by the shared resolveModelId so the browser proxy and
+  // the direct server transport apply exactly the same rule — one source of truth.
   let piiRedactions = 0;
   let sentModel = "";
   try {
     const parsed = JSON.parse(body);
     let changed = false;
-    if (process.env.ANTHROPIC_MODEL || !parsed.model || DEAD_MODELS.has(parsed.model)) {
-      parsed.model = SAFE_MODEL;
+    const resolvedModel = resolveModelId(parsed.model);
+    if (resolvedModel !== parsed.model) {
+      parsed.model = resolvedModel;
       changed = true;
     }
     sentModel = typeof parsed.model === "string" ? parsed.model : "";

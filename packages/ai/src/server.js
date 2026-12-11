@@ -11,7 +11,7 @@
  *
  * NEVER import this from browser code — it reads ANTHROPIC_API_KEY.
  */
-import { setClaudeTransport, CLAUDE_MODEL, WEB_SEARCH_TOOL_TYPE, extractWebSearchResult } from "./claude.js";
+import { setClaudeTransport, CLAUDE_MODEL, resolveModelId, WEB_SEARCH_TOOL_TYPE, extractWebSearchResult } from "./claude.js";
 import { fetchWithRetry } from "./retry.js";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -34,6 +34,13 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
  * visible in the server logs — the one-legal routes degrade silently, and
  * this is the only breadcrumb to why. */
 export async function callAnthropicMessages(body, opts = {}) {
+  // The server transport is the authority on the model — the same rule the
+  // browser proxy applies — so a per-deployment ANTHROPIC_MODEL override and the
+  // dead-model guard hold on the DIRECT server path too, not just via /api/claude.
+  if (body && typeof body === "object") {
+    const resolved = resolveModelId(body.model);
+    if (resolved !== body.model) body = { ...body, model: resolved };
+  }
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     console.error("[@aegis/ai/server] ANTHROPIC_API_KEY is not set");

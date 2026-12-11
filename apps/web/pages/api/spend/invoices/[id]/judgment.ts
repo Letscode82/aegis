@@ -15,6 +15,10 @@ import { Permission, assertUserCanDo, AccessDeniedError } from "@aegis/auth";
 import { getResolvedUser } from "@aegis/auth/server";
 import { proposeInvoiceJudgment, resolveInvoiceJudgment } from "@aegis/spend";
 
+// The "propose" action runs the AI billing judge; give it the full serverless
+// window so the platform doesn't cut it off before it degrades cleanly.
+export const config = { maxDuration: 60 };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
