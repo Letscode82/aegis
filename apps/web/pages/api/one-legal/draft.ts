@@ -74,8 +74,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // org's standard positions instead of generic boilerplate. Empty playbook
     // or a non-contract draft → the generic drafting prompt, unchanged.
     // Best-effort: a lookup failure never blocks the draft.
+    // A contract/NDA draft is a full multi-section instrument, not a memo — it
+    // needs a much larger token budget (and a longer deadline) or the model is
+    // cut off mid-document (e.g. a 12-section MSA stopping at the Warranty
+    // clause). Memos/emails keep the smaller, faster budget.
+    const isContractDraft = CONTRACT_DRAFT_RE.test(instruction);
     let playbookText = "";
-    if (CONTRACT_DRAFT_RE.test(instruction)) {
+    if (isContractDraft) {
       try {
         playbookText = await getContractPlaybookText(user.organizationId);
       } catch (e) {
@@ -102,7 +107,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         (language !== "English"
           ? ` Write the entire draft — headings, body, and the closing review note — in ${language}. Keep the bracketed placeholders in their original form.`
           : "");
-      content = ((await callClaude(instruction, { system, maxTokens: 1200, timeout: 25000 })) || "").trim();
+      content = ((await callClaude(instruction, {
+        system,
+        maxTokens: isContractDraft ? 4000 : 1200,
+        timeout: isContractDraft ? 55000 : 25000,
+      })) || "").trim();
       if (!content) throw new Error("empty");
     } catch {
       degraded = true;

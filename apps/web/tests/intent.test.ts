@@ -19,20 +19,20 @@ describe("describeIntent", () => {
     expect(p.lead).toBe("");
   });
 
-  it("offers the explicit fork for an NDA creation", () => {
+  it("previews the governed lifecycle plan for an NDA creation (one action, no fork)", () => {
     const p = describeIntent({ ...base, createType: "NDA Request" });
     expect(p.kind).toBe("create");
     expect(p.filed).toBe(true);
     expect(p.createType).toBe("NDA Request");
-    expect(p.lead).toBe("File & track");
-    expect(p.tail).toContain("an NDA request");
-    expect(p.tail).toContain("REQ number");
+    expect(p.lead).toBe("Plan the contract lifecycle");
+    expect(p.tail).toContain("review against the playbook");
+    expect(p.tail).toContain("signature");
   });
 
-  it("names the contract-review type for a non-NDA contract", () => {
+  it("previews the same governed lifecycle plan for a non-NDA contract", () => {
     const p = describeIntent({ ...base, createType: "Contract Review" });
     expect(p.kind).toBe("create");
-    expect(p.tail).toContain("a contract review");
+    expect(p.lead).toBe("Plan the contract lifecycle");
   });
 
   it("quick-draft phrasing overrides the create fork — nothing filed", () => {

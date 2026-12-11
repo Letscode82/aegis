@@ -80,15 +80,15 @@ export function describeIntent(signals: IntentSignals): IntentPreview {
     return { kind: "draft", filed: false, lead: "Open an editable draft", tail: "— nothing filed, no approval trail." };
   }
 
-  // The one case that gets an explicit upfront choice in the UI.
+  // A contract/NDA creation fans out into the full governed lifecycle plan —
+  // one Route action, previewed like any other request (no upfront fork).
   if (createType) {
-    const what = createType === "NDA Request" ? "an NDA request" : "a contract review";
     return {
       kind: "create",
       filed: true,
       createType,
-      lead: "File & track",
-      tail: `this as ${what} — a REQ number, the approval ladder, and a linked contract.`,
+      lead: "Plan the contract lifecycle",
+      tail: "— draft on our paper, review against the playbook, route for approval, and send for signature.",
     };
   }
 
