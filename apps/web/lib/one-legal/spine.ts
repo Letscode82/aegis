@@ -128,13 +128,13 @@ export const SPINE_RECIPES: SpineRecipe[] = [
   {
     key: "clm-lifecycle",
     label: "Contract lifecycle (draft → review → approve → sign)",
-    // The whole-journey intent: "take this NDA all the way to signature", "run
-    // the full contract lifecycle", "from draft to signed", "get it drafted,
-    // reviewed, approved and signed". Deliberately does NOT fire on a plain
-    // "draft an NDA" — that stays on the intake NDA/Contract ladder
-    // (contractCreationType, which the client gate checks first). This spine is
-    // the explicit, end-to-end CLM route the GC drives from the one window.
-    trigger: /\b(end.?to.?end|full|complete|entire|whole)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\b(life.?cycle|process|workflow|journey|approval|signature|signing|signed)\b|\b(take|run|push|move|carry|put|send)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,72}\b(all the way|through (?:approval|review|signing|sign.?off|execution|the (?:approval )?(?:ladder|lifecycle|process))|to (?:signature|signing|execution|signed|sign.?off|approval))\b|\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\bfrom draft(?:ing)? (?:to|through|and) (?:signature|signing|execution|signed|sign.?off|approval)\b|\bdraft(?:ed)?\b[^.]{0,48}\breview(?:ed)?\b[^.]{0,48}\b(?:approv|sign)/i,
+    // The contract-creation route. A plain "create / draft an NDA / MSA / SOW /
+    // DPA / contract / agreement" now fans out into the full governed lifecycle
+    // (draft → review → approve → sign) — the same step-by-step, cross-module
+    // output as every other key workflow — instead of filing a single intake
+    // ticket. Also fires on explicit whole-journey phrasing ("take this NDA all
+    // the way to signature", "from draft to signed").
+    trigger: /\b(draft|create|creat|prepare|author|generate|write|new|set\s*up|put\s+together|build|produce)\b[^.]{0,28}\b(nda|non[-\s]?disclosure|nondisclosure|msa|sow|dpa|contract|agreement|licen[cs]e|master\s+service|statement\s+of\s+work|data\s+processing)\b|\b(end.?to.?end|full|complete|entire|whole)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\b(life.?cycle|process|workflow|journey|approval|signature|signing|signed)\b|\b(take|run|push|move|carry|put|send)\b[^.]{0,48}\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,72}\b(all the way|through (?:approval|review|signing|sign.?off|execution|the (?:approval )?(?:ladder|lifecycle|process))|to (?:signature|signing|execution|signed|sign.?off|approval))\b|\b(contract|nda|msa|sow|dpa|agreement)s?\b[^.]{0,48}\bfrom draft(?:ing)? (?:to|through|and) (?:signature|signing|execution|signed|sign.?off|approval)\b|\bdraft(?:ed)?\b[^.]{0,48}\breview(?:ed)?\b[^.]{0,48}\b(?:approv|sign)/i,
     build: (t) => [
       { toolId: "contracts.draft", title: "Draft it on our paper", request: t, dependsOn: null },
       { toolId: "contracts.review.start", title: "Review it against our playbook", request: t, dependsOn: 0 },

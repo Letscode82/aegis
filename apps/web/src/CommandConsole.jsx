@@ -2148,14 +2148,18 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   const startTurn = useCallback((text, opts) => {
     const t = text.trim();
     if (t.length < 3) return;
-    // Assistance override first — a forced quick draft (or quick-draft phrasing)
-    // sends even a contract to the ungoverned canvas.
+    // Assistance override — explicit "quick/rough draft" phrasing still opens the
+    // ungoverned canvas (nothing filed). This is the only remaining draft-canvas
+    // entry; the composer no longer shows a Quick-draft button.
     if (opts?.mode === "assist" || wantsQuickDraft(t)) { startArtifact(t, contractCreationType(t)); return; }
     if (looksLikeCanvasDraft(t)) { startArtifact(t, null); return; }
-    // Tracked: file a contract/NDA creation through Intake under its request
-    // type so it is tracked end-to-end (REQ → approval → spawned Contract).
+    // A contract/NDA creation now fans out into the full governed lifecycle plan
+    // (draft → review → approve → sign) like every other key workflow — one
+    // Route action, step-by-step across the Contracts module. Each step is a
+    // governed WRITE, so it still earns a tracked REQ. planAndRun falls back to a
+    // single intake ticket if the plan can't be built.
     const createType = contractCreationType(t);
-    if (createType) { setInput(""); fileRequest(t, createType); return; }
+    if (createType) { setInput(""); planAndRun(t); return; }
     // A review command ("review a third-party MSA", "redline this") with no
     // document in play → grade the contract against the playbook, never file a
     // ticket. If the contract is pasted inline (long), review it now; a bare
@@ -2475,11 +2479,11 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // waiting to be run. Attaching alone never submits.
   const hasStagedDoc = !!(stagedDoc && stagedDoc.documentId);
   const canSubmit = input.trim().length >= 3 || hasStagedDoc;
-  // Live intent preview — what Run/Enter will do, shown under the composer so
+  // Live intent preview — what Route/Enter will do, shown under the composer so
   // the outcome is visible before committing (Harvey/Legora). Driven by the
   // SAME predicates startTurn/submitComposer route on, so it can't disagree
-  // with what actually happens. A contract/NDA creation (kind "create") gets an
-  // explicit File & track / Quick draft fork instead of silently filing.
+  // with what actually happens. One action (Route): a contract/NDA creation
+  // previews the governed lifecycle plan like any other request — no fork.
   const intentDocInPlay = hasStagedDoc || !!(activeDoc && activeDoc.documentId && !staging);
   const intentPreview = describeIntent({
     hasText: input.trim().length >= 3,
@@ -2542,34 +2546,16 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         />
         <button type="button" onClick={() => { if (canSubmit) submitComposer(input); }} disabled={!canSubmit} style={{ ...primaryBtn, opacity: canSubmit ? 1 : 0.5, flexShrink: 0 }}>Route ⏎</button>
       </div>
-      {/* Live intent bar — previews what Run/Enter will do, and for a contract/NDA
-          creation surfaces the mode choice upfront (File & track vs Quick draft)
-          instead of burying the fast path. Colours mirror the result cards:
-          green = Tracked (on the record), amber = Assistance (nothing filed). */}
+      {/* Live intent bar — one line previewing what Route/Enter will do. There is
+          a single action now (Route); a contract/NDA creation previews the
+          governed lifecycle plan the same way every other request previews its
+          route, so there is no separate fork to choose from. */}
       {intentPreview.kind !== "empty" && (
         <div style={{ marginTop: 7, paddingLeft: 2, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, lineHeight: 1.4 }}>
           <span aria-hidden="true" style={{ color: C.t4, flexShrink: 0 }}>→</span>
-          {intentPreview.kind === "create" ? (
-            <>
-              <span style={{ color: C.t3 }}>This is a contract — choose how to create it:</span>
-              <button
-                type="button"
-                onClick={() => { if (canSubmit) { pendingSkillRef.current = null; submitComposer(input); } }}
-                title="Files through Intake: a REQ number, the approval ladder, and a linked Contract you can track in the Cockpit."
-                style={{ background: C.gnG, color: C.gn, border: `1px solid ${C.gn}`, borderRadius: 8, padding: "5px 11px", fontFamily: M, fontSize: 10, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" }}
-              >File &amp; track →</button>
-              <button
-                type="button"
-                onClick={() => { pendingSkillRef.current = null; startTurn(input, { mode: "assist" }); }}
-                title="Opens an editable draft now — nothing filed, no REQ, no approval trail. Promote it later with “File for approval”."
-                style={{ background: C.amG, color: C.am, border: `1px solid ${C.am}`, borderRadius: 8, padding: "5px 11px", fontFamily: M, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" }}
-              >Quick draft</button>
-            </>
-          ) : (
-            <span style={{ color: C.t3 }}>
-              <strong style={{ color: C.t2, fontWeight: 600 }}>{intentPreview.lead}</strong> {intentPreview.tail}
-            </span>
-          )}
+          <span style={{ color: C.t3 }}>
+            <strong style={{ color: C.t2, fontWeight: 600 }}>{intentPreview.lead}</strong> {intentPreview.tail}
+          </span>
         </div>
       )}
     </div>

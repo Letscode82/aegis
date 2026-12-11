@@ -79,22 +79,21 @@ describe("ONE Legal spine recipes", () => {
     for (const text of clm) expect(detectSpineRecipe(text)?.key, text).toBe("clm-lifecycle");
   });
 
-  it("the CLM lifecycle spine never fights the intake NDA/Contract ladder", () => {
-    // A plain creation request must stay on the intake ladder (contractCreationType
-    // is non-null → the client gate files it before spine detection runs) and must
-    // NOT match the lifecycle spine.
-    for (const create of ["Draft an NDA for Acme", "Create a mutual MSA", "Prepare a DPA for the vendor"]) {
+  it("a plain contract creation now fans out into the governed lifecycle plan", () => {
+    // "Create/draft an NDA/MSA/DPA" is the create route: it still reads as a
+    // contract creation (contractCreationType non-null, so the composer previews
+    // it as a contract) AND now maps to the clm-lifecycle governed plan — one
+    // Route action, step-by-step, instead of a single intake ticket.
+    for (const create of ["Draft an NDA for Acme", "Create a mutual MSA", "Prepare a DPA for the vendor", "Create a MSA for client to deliver services"]) {
       expect(contractCreationType(create), create).not.toBeNull();
-      expect(detectSpineRecipe(create)?.key, create).not.toBe("clm-lifecycle");
+      expect(detectSpineRecipe(create)?.key, create).toBe("clm-lifecycle");
     }
-    // The lifecycle phrases must be reachable: contractCreationType stays null so
-    // the gate falls through to spine detection.
+    // Explicit whole-journey phrasing still maps to the same plan.
     for (const life of [
       "Take our NDA all the way to signature",
       "Run the full contract lifecycle on the Zenith MSA",
       "Get this NDA drafted, reviewed, approved and signed",
     ]) {
-      expect(contractCreationType(life), life).toBeNull();
       expect(detectSpineRecipe(life)?.key, life).toBe("clm-lifecycle");
     }
   });
@@ -217,11 +216,9 @@ describe("ONE Legal spine recipes", () => {
 
   it("does NOT hijack ordinary single-action requests (they fall through to the planner)", () => {
     const fallThrough = [
-      "Create a mutual NDA for Acme Corp",
       "Review a third-party MSA before signing",
       "Start a legal hold on the Snowflake matter",
       "File a privacy DSAR for a data subject",
-      "Draft an SOW for outside counsel",
       "Draft a memo summarizing our data-retention policy",
     ];
     for (const text of fallThrough) expect(detectSpine(text), text).toBeNull();
