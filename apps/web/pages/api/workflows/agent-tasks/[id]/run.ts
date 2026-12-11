@@ -17,6 +17,12 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { prisma } from "@aegis/db";
 import { runAgentTask, WorkflowError, type AgentTaskInput } from "@aegis/workflow";
 import { AGENTS_BY_ID } from "@aegis/intake/agents";
+import { ensureServerClaudeTransport } from "@aegis/ai/server";
+
+// The intake agents call Claude; on the server their transport must be installed
+// or callClaude falls back to a relative-URL fetch that never resolves and the
+// agent degrades to "AI unavailable". Give the run the full serverless window too.
+export const config = { maxDuration: 60 };
 
 interface IntakeAgent {
   id: string;
@@ -62,6 +68,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ? ((AGENTS_BY_ID as Record<string, IntakeAgent>)[agentKey] ?? null)
         : null;
       if (!agent) throw new Error(`No registered agent '${agentKey ?? "(unset)"}'`);
+      ensureServerClaudeTransport();
       const ticket = (input.context?.ticket ?? input.context ?? {}) as Record<string, unknown>;
       const rec = await agent.process(ticket);
       return {

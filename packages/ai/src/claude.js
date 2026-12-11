@@ -3,6 +3,29 @@
 // "AI unavailable" fallback even with a valid ANTHROPIC_API_KEY set. The
 // server proxy can override this per-deployment via ANTHROPIC_MODEL.
 export const CLAUDE_MODEL="claude-sonnet-5";
+
+// Model ids that are known-dead upstream (404 on every call) and must never be
+// forwarded, even from a stale cached client bundle.
+export const DEAD_MODELS=new Set(["claude-sonnet-4-6"]);
+
+/**
+ * Resolve the model id to actually send to Anthropic — the ONE place both the
+ * browser proxy (proxy.js) and the server transport (server.js) decide the
+ * model, so a per-deployment ANTHROPIC_MODEL override works on EVERY path
+ * (previously the server path hardcoded CLAUDE_MODEL and ignored the env, so a
+ * retired default would break every server-side agent with no escape hatch).
+ *   1. ANTHROPIC_MODEL set → always wins (explicit per-deployment override).
+ *   2. no requested model, or a known-dead one → fall back to CLAUDE_MODEL.
+ *   3. otherwise → forward the caller's valid model unchanged.
+ * Pure + isomorphic: reads process.env only when it exists (guarded for the browser).
+ */
+export function resolveModelId(requested){
+  const override=(typeof process!=="undefined"&&process.env&&process.env.ANTHROPIC_MODEL)||"";
+  if(override) return override;
+  if(!requested||DEAD_MODELS.has(requested)) return CLAUDE_MODEL;
+  return requested;
+}
+
 // Client-side calls go through our serverless proxy (api/claude.js) so the
 // Anthropic API key stays on the server and CORS is avoided.
 export const CLAUDE_ENDPOINT="/api/claude";

@@ -7,6 +7,11 @@ import { Permission, assertUserCanDo, AccessDeniedError } from "@aegis/auth";
 import { getResolvedUser } from "@aegis/auth/server";
 import { runRelevanceReview } from "@aegis/privacy";
 
+// The AI relevance pass can run close to a minute (it degrades to the
+// deterministic screen on timeout); give the serverless function the full
+// window so the platform doesn't kill it before the call's own 60s abort.
+export const config = { maxDuration: 60 };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ ok: false, error: "Method not allowed" }); }
   const user = await getResolvedUser(req, res);
