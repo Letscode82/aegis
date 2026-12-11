@@ -16,7 +16,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { Permission, AccessDeniedError } from "@aegis/auth";
 import { getResolvedUser } from "@aegis/auth/server";
 import { assertAndAudit } from "../../../lib/authz";
-import { callClaudeJSON, parseJSONLoose, friendlyAIError } from "@aegis/ai";
+import { callClaude, friendlyAIError } from "@aegis/ai";
 import { ensureServerClaudeTransport } from "@aegis/ai/server";
 import { recordSpan } from "@aegis/observability";
 import { getContractPlaybookText } from "@aegis/contracts";
@@ -32,6 +32,15 @@ import {
 // window like the deep review. The token cap bounds worst-case length; it
 // never truncates what the user sees because the response is returned whole.
 export const config = { api: { bodyParser: { sizeLimit: "2mb" } }, maxDuration: 60 };
+
+// Defensive: strip a leading/trailing markdown code fence if the model wraps the
+// document in one despite being told not to. Leaves inner text untouched.
+function stripCodeFences(t: string): string {
+  return String(t || "")
+    .replace(/^\s*```[a-zA-Z]*\s*\n?/, "")
+    .replace(/\n?```\s*$/, "")
+    .trim();
+}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
@@ -82,12 +91,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       orgPlaybookPromptBlock(orgPlaybookText) +
       "\n\n" +
       jurisdictionDirective(jurisdiction);
+    // Plain-text generation (not a JSON envelope): the revised document carries
+    // the whole contract — quotes, newlines, braces and all — which routinely
+    // broke JSON.parse when it was returned inside a JSON string field, so the
+    // redline silently degraded to "no changes". Plain text with a sentinel line
+    // can't break that way; the summary is split off deterministically.
     const prompt =
       `Document title: ${title}\n\n` +
       (extra ? `Reviewer instruction: ${extra}\n\n` : "") +
       "DOCUMENT:\n" +
       base.slice(0, 48000) +
-      "\n\nReturn STRICT JSON only: {\"revised\":\"the full revised document text with \\n line breaks\",\"summary\":\"one line: the gist of your changes\"}";
+      "\n\nReturn the FULL revised document as plain text — no JSON, no code fences, no preamble or commentary. " +
+      "Then, on its own line, output exactly:\n=====SUMMARY=====\n" +
+      "and after it a single line describing the gist of your changes.";
 
     let revised = "";
     let summary = "";
@@ -95,12 +111,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let aiError: string | null = null;
     try {
       ensureServerClaudeTransport();
-      const raw = (await callClaudeJSON(prompt, { system, maxTokens: 4000, timeout: 55000 })) as Record<string, unknown>;
-      const parsed = (typeof raw === "string" ? parseJSONLoose(raw) : raw) as Record<string, unknown>;
-      const r = typeof parsed.revised === "string" ? parsed.revised.trim() : "";
+      const raw = await callClaude(prompt, { system, maxTokens: 4000, timeout: 55000 });
+      const text = stripCodeFences(String(raw || "")).trim();
+      const sep = text.match(/\n?=+\s*SUMMARY\s*=+\s*\n?/i);
+      const si = sep && typeof sep.index === "number" ? sep.index : -1;
+      const r = (si >= 0 ? text.slice(0, si) : text).trim();
+      const s = si >= 0 ? (text.slice(si + sep![0].length).split("\n")[0] ?? "").trim() : "";
       if (r.length < 40) throw new Error("model returned no usable revision");
       revised = r;
-      summary = typeof parsed.summary === "string" ? parsed.summary : "";
+      summary = s;
     } catch (e) {
       // Degrade-safe: return the base unchanged with a reason. The console
       // shows "no changes suggested" rather than a dead end.
