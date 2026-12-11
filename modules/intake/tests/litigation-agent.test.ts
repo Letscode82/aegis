@@ -6,9 +6,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const callClaudeJSONMock = vi.fn();
+const callClaudeMock = vi.fn();
 vi.mock("@aegis/ai", () => ({
   callClaudeJSON: callClaudeJSONMock,
-  callClaude: vi.fn(),
+  callClaude: callClaudeMock,
   friendlyAIError: () => "AI unavailable.",
 }));
 const checkCounterpartyMock = vi.fn();
@@ -24,6 +25,9 @@ const { routeToAgent, ALL_AGENTS, AGENTS_BY_ID } = await import(
 beforeEach(() => {
   callClaudeJSONMock.mockReset();
   callClaudeJSONMock.mockRejectedValue(new Error("boom"));
+  // The litigation agent now drafts the brief as PLAIN TEXT via callClaude.
+  callClaudeMock.mockReset();
+  callClaudeMock.mockRejectedValue(new Error("boom"));
   checkCounterpartyMock.mockReset().mockResolvedValue({
     found: false, counterpartyId: null, counterpartyName: null,
     priorMatterCount: 0, priorNda: null, note: "No existing relationship on file.",
@@ -49,13 +53,11 @@ describe("LitigationAgent", () => {
   });
 
   it("triages to flag-for-review and NEVER auto-sends; always carries a no-legal-hold concern", async () => {
-    callClaudeJSONMock.mockResolvedValue({
-      draftedResponse: "Adverse party: Acme. Claim: breach. Deadline: 20 days. Tier: senior counsel.",
-      alternativeTone: "Demand letter — escalate.",
-      confidence: 0.9,
-      reasoning: "Clear demand with a deadline.",
-      concerns: ["Confirm the response deadline."],
-    });
+    callClaudeMock.mockResolvedValue(
+      "1. PARTIES — adverse party: Acme Robotics; our entity; requester Dana Lee.\n" +
+      "4. EXPOSURE — contract breach claim, 20-day response deadline (elevated).\n" +
+      "7. GAP ANALYSIS — the demand date is not stated; confirm with the requester.",
+    );
     const rec = await LitigationAgent.process({ from: "Dana Lee", dept: "Sales", desc: "Served with a demand letter from Acme, 20-day deadline." });
     expect(rec.suggestedAction).toBe("flag-for-review");
     expect(rec.concerns.some((c: string) => /legal hold|preservation/i.test(c))).toBe(true);
@@ -86,16 +88,22 @@ describe("LitigationAgent", () => {
       priorNda: { documentId: "d1", name: "Meridian MSA 2024", uploadedAt: "2024-03-01T00:00:00Z" },
       note: "on file",
     });
-    callClaudeJSONMock.mockResolvedValue({
-      draftedResponse: "1. PARTIES...\n7. GAP ANALYSIS...", confidence: 0.8, reasoning: "r", concerns: [],
-    });
+    callClaudeMock.mockResolvedValue(
+      "1. PARTIES — adverse party: Meridian Corp; our entity; requester Dana Lee.\n" +
+      "2. CONTRACT LANDSCAPE — the supply contract referenced in the record pull.\n" +
+      "7. GAP ANALYSIS — confirm the governing-law clause and the demand's deadline.",
+    );
     const rec = await LitigationAgent.process({ from: "Dana Lee", dept: "Sales", desc: "Demand letter from Meridian Corp regarding the supply contract" });
     expect(rec.concerns.some((c: string) => /Record pull:.*Meridian Corp.*3 prior matters.*Meridian MSA 2024/.test(c))).toBe(true);
     expect(rec.precedentLinks).toEqual([{ id: "d1", title: "Meridian MSA 2024" }]);
   });
 
   it("no-record case states the record-is-not-the-world discipline", async () => {
-    callClaudeJSONMock.mockResolvedValue({ draftedResponse: "brief", confidence: 0.7, reasoning: "r", concerns: [] });
+    callClaudeMock.mockResolvedValue(
+      "1. PARTIES — adverse party: Unknown Ventures; requester Dana Lee.\n" +
+      "5. RELATED MATTERS — none in the record pull.\n" +
+      "7. GAP ANALYSIS — this brief is an evidence index, not a theory of the case.",
+    );
     const rec = await LitigationAgent.process({ from: "Dana Lee", dept: "Sales", desc: "Demand letter from Unknown Ventures regarding fees" });
     expect(rec.concerns.some((c: string) => /NO record.*not the world/i.test(c))).toBe(true);
   });

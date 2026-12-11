@@ -1,6 +1,6 @@
 import { buildRec, buildDegradedRec } from "./build-rec";
 import { screenTrademarkMark } from "./trademark-lookup";
-import { callClaudeJSON, friendlyAIError } from "@aegis/ai";
+import { callClaude, friendlyAIError } from "@aegis/ai";
 
 // Trademark Clearance agent — now backed by a REAL knock-out screen.
 //
@@ -100,14 +100,20 @@ Write a clearance memo that:
 4. Gives a recommendation: HIGH-RISK / RECONSIDER when there are strong same-class conflicts, otherwise PROCEED-TO-FORMAL-SEARCH.
 5. Always states a formal registry clearance search + counsel sign-off are required before adoption.
 
-Respond with ONLY this JSON:
-{"draftedResponse":"clearance memo to the requester, \\n line breaks, 150-230 words","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one-line basis","concerns":["formal registry search + counsel sign-off required","...conflicts/risks"]}`;
+Output ONLY the clearance memo text — plain text, no JSON, no code fences, no preamble. 150-230 words.`;
 
-      const result = await callClaudeJSON(prompt, { maxTokens: 750, timeout: 55000 });
-      const confidence = typeof result.confidence === "number" ? result.confidence : 0.6;
-      // Strong conflict → never auto-send; clean + confident clear → memo can send.
+      // Plain-text generation. Embedding the memo inside a JSON string field was
+      // fragile: a memo's unescaped quotes/newlines broke JSON.parse and dropped
+      // us to the degraded screen EVEN WHEN the model answered perfectly. The
+      // memo comes back as plain text; the metadata is derived deterministically
+      // from the knock-out screen (it never depended on the model).
+      const raw = (await callClaude(prompt, { maxTokens: 900, timeout: 55000 }) || "").trim();
+      const draftedResponse = raw.replace(/^```[a-zA-Z]*\s*|\s*```$/g, "").trim();
+      if (!draftedResponse || draftedResponse.length < 80) throw new Error("model returned no usable clearance memo");
+      // Strong conflict → never auto-send; clean clear → memo can send.
+      const confidence = !hasIdentical && screen.status === "clear" ? 0.82 : 0.5;
       const suggestedAction = !hasIdentical && screen.status === "clear" && confidence >= 0.8 ? "approve-and-send" : "flag-for-review";
-      const concerns = Array.isArray(result.concerns) ? result.concerns : [];
+      const concerns = [];
       if (screen.status === "conflict") {
         concerns.unshift(`Knock-out screen found ${conflicts.length} potential conflict(s): ${conflicts.slice(0, 4).map((c) => c.wordMark).join(", ")}${conflicts.length > 4 ? "…" : ""}.`);
       }
@@ -120,14 +126,14 @@ Respond with ONLY this JSON:
       return buildRec(this.id, {
         confidence,
         suggestedAction,
-        draftedResponse: result.draftedResponse,
-        reasoning: result.reasoning || `Knock-out screen (${screen.status}) + AI clearance memo.`,
+        draftedResponse,
+        reasoning: `Knock-out screen (${screen.status}) + AI clearance memo.`,
         concerns,
         precedentLinks: [{ id: "TM-CLEARANCE-PLAYBOOK", title: "Trademark Clearance Playbook" }],
-        alternativeTone: result.alternativeTone || null,
+        alternativeTone: null,
       });
     } catch (e) {
-      console.error("[agent:trademark] callClaudeJSON failed:", e);
+      console.error("[agent:trademark] callClaude failed:", e);
       // Degraded path KEEPS the deterministic screen — its value never
       // depended on Claude (same discipline as the Vendor agent).
       const fallback = `Hi ${name},\n\nKnock-out screen for "${proposedName}"${classes.length ? ` (class ${classes.join("/")})` : ""}:\n\n${screenSummary}\n\nOur AI assistant is temporarily unavailable, so this is the raw screen result. Next step: IP counsel runs a formal USPTO/EUIPO/WIPO clearance search before any naming commitment.\n\n— OneLegal Trademark Clearance`;
