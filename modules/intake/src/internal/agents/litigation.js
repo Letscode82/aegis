@@ -1,6 +1,6 @@
 import { buildRec, buildDegradedRec } from "./build-rec";
 import { checkCounterpartyRelationship } from "./counterparty-lookup";
-import { callClaudeJSON, friendlyAIError } from "@aegis/ai";
+import { callClaude, friendlyAIError } from "@aegis/ai";
 
 // ── Agent 10 · Litigation Support (non-court-facing) — GC Suite doc ──
 //
@@ -99,25 +99,31 @@ TICKET:
 
 This brief is an EVIDENCE INDEX, not a theory of the case. Litigation intake is ALWAYS attorney-reviewed — never auto-final.
 
-Respond with ONLY this JSON:
-{"draftedResponse":"the case brief with the 7 numbered sections, \\n line breaks, 200-300 words","alternativeTone":"one-line summary","confidence":0.0-1.0,"reasoning":"one-line basis for the tier recommendation","concerns":["...items the attorney must confirm"]}`;
+Output ONLY the case brief text — plain text, no JSON, no code fences, no preamble. 200-300 words.`;
 
-      const result=await callClaudeJSON(prompt,{maxTokens:900, timeout: 55000});
-      const concerns=[...baseConcerns,...(Array.isArray(result.concerns)?result.concerns:[])];
+      // Plain-text generation: the brief carries quotes/newlines/numbered
+      // sections that routinely broke JSON.parse when returned inside a JSON
+      // string field, silently dropping us to the template. Plain text can't
+      // break that way; the tier is always human-reviewed so the metadata is
+      // deterministic.
+      const raw=(await callClaude(prompt,{maxTokens:1200, timeout: 55000})||"").trim();
+      const draftedResponse=raw.replace(/^```[a-zA-Z]*\s*|\s*```$/g,"").trim();
+      if(!draftedResponse||draftedResponse.length<120) throw new Error("model returned no usable case brief");
+      const concerns=[...baseConcerns];
       return buildRec(this.id,{
         // Litigation intake is always human-reviewed: never auto-send.
-        confidence:typeof result.confidence==="number"?result.confidence:0.6,
+        confidence:0.72,
         suggestedAction:"flag-for-review",
-        draftedResponse:result.draftedResponse||"",
-        reasoning:result.reasoning||"Case brief assembled from description + record pull — attorney review required.",
+        draftedResponse,
+        reasoning:"Case brief assembled from description + record pull — attorney review required.",
         concerns,
         precedentLinks:record.found&&record.priorNda
           ?[{id:record.priorNda.documentId,title:record.priorNda.name}]
           :[],
-        alternativeTone:result.alternativeTone||null,
+        alternativeTone:null,
       });
     }catch(e){
-      console.error("[agent:litigation] callClaudeJSON failed:",e);
+      console.error("[agent:litigation] callClaude failed:",e);
       // Degraded path keeps the deterministic value: the record pull
       // and the hold-trigger flag never depended on Claude.
       return buildDegradedRec(this.id,{
