@@ -1014,7 +1014,7 @@ function DeliverableCard({ deliverable }) {
         <button type="button" onClick={copy} style={{ ...ghostBtn, fontSize: 10, padding: "4px 9px" }}>Copy</button>
         <button type="button" onClick={download} disabled={downloading} style={{ ...primaryBtn, fontSize: 10, padding: "4px 11px", opacity: downloading ? 0.6 : 1 }}>{downloading ? "…" : "Download .docx"}</button>
       </div>
-      {open && <div style={{ padding: "12px 14px", maxHeight: 360, overflowY: "auto", background: C.bg, fontFamily: SR, fontSize: 13, lineHeight: 1.6, color: C.t1, whiteSpace: "pre-wrap" }}>{deliverable.markdown}</div>}
+      {open && <div style={{ padding: "12px 16px", maxHeight: 420, overflowY: "auto", background: C.bg }}><Markdown text={deliverable.markdown} /></div>}
     </div>
   );
 }
