@@ -35,12 +35,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await assertAndAudit(user, Permission.KnowledgeContribute, { resourceType: "Vault", resourceId: vaultId, route: "vault.members.manage" });
       if (!(await isVaultOwner(user.organizationId, user.id, vaultId))) return res.status(403).json({ ok: false, error: "Only a room owner can manage membership." });
       const body = (req.body || {}) as Record<string, unknown>;
-      const userId = typeof body.userId === "string" ? body.userId.trim() : "";
       const role = body.role;
-      if (!userId || !isVaultRole(role)) return res.status(400).json({ ok: false, error: "userId and a valid role (owner|member|reviewer) are required." });
-      // The subject must be a real user in this org.
-      const target = await prisma.user.findFirst({ where: { id: userId, organizationId: user.organizationId }, select: { id: true } });
-      if (!target) return res.status(400).json({ ok: false, error: "User not found in this organization." });
+      if (!isVaultRole(role)) return res.status(400).json({ ok: false, error: "A valid role (owner|member|reviewer) is required." });
+      // Accept userId or email; resolve to a real user in this org.
+      const rawUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (!rawUserId && !email) return res.status(400).json({ ok: false, error: "Provide a userId or an email." });
+      const target = await prisma.user.findFirst({
+        where: { organizationId: user.organizationId, ...(rawUserId ? { id: rawUserId } : { email: { equals: email, mode: "insensitive" } }) },
+        select: { id: true },
+      });
+      if (!target) return res.status(400).json({ ok: false, error: "No user with that email / id in this organization." });
+      const userId = target.id;
 
       if (req.method === "POST") {
         await grantVaultAccess(user.organizationId, vaultId, userId, role, user.id);
