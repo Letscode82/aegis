@@ -378,15 +378,25 @@ function TargetPicker({ kind, value, onChange }) {
   );
 }
 
+const fieldBox = { width: "100%", background: C.cd, border: `1px solid ${C.brL}`, borderRadius: 7, color: C.t1, fontFamily: F, fontSize: 12.5, padding: "7px 9px", boxSizing: "border-box" };
 function ToolProposal({ task, chained, onApprove, onFileInstead }) {
   const [targetId, setTargetId] = useState("");
   const needs = task.tool.needsTarget;
+  const fields = Array.isArray(task.tool.fields) ? task.tool.fields : [];
+  // Guided inputs — gather what the action needs so the record is complete, not
+  // a stub. Pre-filled from the request where we could infer a value.
+  const [values, setValues] = useState(() => {
+    const v = {}; for (const f of fields) v[f.key] = f.default || ""; return v;
+  });
+  const setField = (k, val) => setValues((prev) => ({ ...prev, [k]: val }));
   // A spine step (OL-7) takes its target from the prior step's result — no
   // manual picker. It can't be approved until that step has produced it.
   const isChained = !!chained;
   const effectiveTarget = isChained ? (chained.targetId || "") : targetId;
   const waiting = isChained && !chained.ready;
-  const ready = !needs || !!effectiveTarget;
+  const targetOk = !needs || !!effectiveTarget;
+  const requiredOk = fields.every((f) => !f.required || String(values[f.key] || "").trim());
+  const ready = targetOk && requiredOk;
   return (
     <div style={{ border: `1px solid ${C.am}55`, background: C.amG, borderRadius: 10, padding: "10px 12px" }}>
       <div style={{ fontSize: 9, fontFamily: M, color: C.am, letterSpacing: 0.8, textTransform: "uppercase", marginBottom: 5 }}>Proposed action · needs your approval</div>
@@ -397,8 +407,20 @@ function ToolProposal({ task, chained, onApprove, onFileInstead }) {
           {waiting ? `Waiting for “${chained.title}” to finish…` : `↳ targets ${chained.label}`}
         </div>
       )}
+      {fields.length > 0 && !waiting && (
+        <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
+          {fields.map((f) => (
+            <label key={f.key} style={{ display: "block" }}>
+              <div style={{ fontSize: 9.5, fontFamily: M, color: C.t3, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 3 }}>{f.label}{f.required ? <span style={{ color: C.am }}> *</span> : null}{f.type === "tags" ? <span style={{ color: C.t4, textTransform: "none", letterSpacing: 0 }}> — comma-separated</span> : null}</div>
+              {f.type === "select"
+                ? <select value={values[f.key] || ""} onChange={(e) => setField(f.key, e.target.value)} style={fieldBox}><option value="">Select…</option>{(f.options || []).map((o) => <option key={o} value={o}>{o}</option>)}</select>
+                : <input type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"} value={values[f.key] || ""} placeholder={f.placeholder || ""} onChange={(e) => setField(f.key, e.target.value)} style={fieldBox} />}
+            </label>
+          ))}
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button type="button" onClick={() => onApprove(task, effectiveTarget)} disabled={!ready || waiting} style={{ ...primaryBtn, opacity: (ready && !waiting) ? 1 : 0.5 }}>Approve &amp; run →</button>
+        <button type="button" onClick={() => onApprove(task, effectiveTarget, values)} disabled={!ready || waiting} style={{ ...primaryBtn, opacity: (ready && !waiting) ? 1 : 0.5 }}>Approve &amp; run →</button>
         <button type="button" onClick={() => onFileInstead(task)} style={ghostBtn}>File as ticket instead</button>
       </div>
     </div>
@@ -1649,7 +1671,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // Human approved a proposed tool → execute it via the governed act route,
   // which writes the AgentDecision + chain-sealed audit. `targetId` is the
   // chosen resource for tools that act on one (e.g. a legal hold's matter).
-  const approveTask = useCallback(async (turnId, task, targetId) => {
+  const approveTask = useCallback(async (turnId, task, targetId, values) => {
     patchTask(turnId, task.id, { state: "running" });
     patchTaskStep(turnId, task.id, "read", "done");
     patchTaskStep(turnId, task.id, "classify", "done", `→ ${task.tool.label}`);
@@ -1664,7 +1686,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
       ? { runId: turn.workflowRunId, stepIndex: Math.max(0, steps.findIndex((tk) => tk.id === task.id)), labels: steps.map((tk) => tk.title || "") }
       : null;
     try {
-      const r = await fetch("/api/one-legal/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ toolId: task.tool.id, text: task.request, targetId: targetId || null, workflow }) });
+      const r = await fetch("/api/one-legal/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ toolId: task.tool.id, text: task.request, targetId: targetId || null, values: values || null, workflow }) });
       const d = await r.json();
       if (!r.ok || !d.ok) { patchTaskStep(turnId, task.id, "file", "error"); patchTask(turnId, task.id, { error: d.error || "Action failed", state: "done" }); return; }
       patchTaskStep(turnId, task.id, "file", "done", `→ ${d.resourceLabel}`);
@@ -2711,7 +2733,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
                       ) : t.kind === "ladder" ? (
                         <LadderCard turn={t} />
                       ) : t.kind === "compound" ? (
-                        <CompoundCard turn={t} onOpenTicket={goIntake} onOpenCockpit={() => goIntake(null)} onFollowUp={focusComposer} onApprove={(task, targetId) => approveTask(t.id, task, targetId)} onFileInstead={(task) => fileTaskAsTicket(t.id, task)} onOpenNav={goModule} />
+                        <CompoundCard turn={t} onOpenTicket={goIntake} onOpenCockpit={() => goIntake(null)} onFollowUp={focusComposer} onApprove={(task, targetId, values) => approveTask(t.id, task, targetId, values)} onFileInstead={(task) => fileTaskAsTicket(t.id, task)} onOpenNav={goModule} />
                       ) : (
                         <>
                           <div style={{ border: `1px solid ${C.br}`, borderRadius: 12, background: C.cd, padding: "14px 16px" }}>
