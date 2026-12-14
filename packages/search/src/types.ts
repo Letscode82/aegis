@@ -38,6 +38,15 @@ export interface SemanticSearchInput {
    * Omit for the whole org. An empty array yields no results.
    */
   ownerIds?: string[];
+  /**
+   * SP1b — security-trimmed retrieval. When set, restrict hits to these
+   * **Document ids** (the caller's ReBAC allow-list from
+   * `@aegis/authz-graph.listAccessibleDocuments`), so AI retrieval inside a
+   * secure project / data room never surfaces a document the user can't see.
+   * An empty array yields no results (secure default). Omit for an unscoped
+   * org-wide query. ANDs with `ownerTypes` / `ownerIds`.
+   */
+  allowedDocumentIds?: string[];
   /** Max hits (default 8, capped 50). */
   limit?: number;
 }

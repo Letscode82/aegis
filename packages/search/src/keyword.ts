@@ -52,15 +52,24 @@ export async function keywordSearch(input: SemanticSearchInput): Promise<SearchH
   // explicit empty array means nothing is in scope.
   const ownerIds = input.ownerIds;
   if (ownerIds && ownerIds.length === 0) return [];
+  // SP1b — ReBAC allow-list. An explicit empty set means "nothing authorized".
+  const allowedDocumentIds = input.allowedDocumentIds;
+  if (allowedDocumentIds && allowedDocumentIds.length === 0) return [];
   const scoped = !!(ownerIds && ownerIds.length > 0);
   const wantDocuments = scoped || !input.ownerTypes || input.ownerTypes.length === 0 || input.ownerTypes.includes("DOCUMENT");
   if (!wantDocuments || terms.length === 0) return [];
+
+  // Document-id constraints (collection scope + ACL allow-list) both narrow by
+  // id; AND them so a secured query can't widen past the authorized set.
+  const idConstraints: Array<{ id: { in: string[] } }> = [];
+  if (scoped) idConstraints.push({ id: { in: ownerIds! } });
+  if (allowedDocumentIds && allowedDocumentIds.length > 0) idConstraints.push({ id: { in: allowedDocumentIds } });
 
   // OR across terms over name + extractedText. Over-fetch then rank locally.
   const docs = await prisma.document.findMany({
     where: {
       organizationId: input.organizationId,
-      ...(scoped ? { id: { in: ownerIds } } : {}),
+      ...(idConstraints.length ? { AND: idConstraints } : {}),
       OR: terms.flatMap((t) => [
         { name: { contains: t, mode: "insensitive" as const } },
         { extractedText: { contains: t, mode: "insensitive" as const } },
