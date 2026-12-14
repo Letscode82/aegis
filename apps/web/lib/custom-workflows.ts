@@ -68,6 +68,57 @@ export function normalizeWorkflow(input: unknown): { ok: true; value: OneLegalWo
   return { ok: true, value: { name, description, triggerKeywords, steps, isActive } };
 }
 
+/** G2 — ready-made starting points. A GC picks one in the Workflow Builder,
+ *  then edits + saves it (so it becomes an editable OneLegalWorkflow). Steps
+ *  reference real governed tools; dependsOn is the 0-based earlier-step index. */
+export interface WorkflowTemplate {
+  key: string;
+  name: string;
+  description: string;
+  practiceArea: string;
+  triggerKeywords: string[];
+  steps: WorkflowStepInput[];
+}
+const S = (toolId: string, title: string, dependsOn: number | null = null): WorkflowStepInput => ({ toolId, title, dependsOn });
+export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
+  {
+    key: "clm-lifecycle", name: "Contract lifecycle (draft → sign)", practiceArea: "Commercial / CLM",
+    description: "Draft on our paper, review against the playbook, route for approval, finalize key terms, send for signature.",
+    triggerKeywords: ["draft a contract", "new msa", "new nda"],
+    steps: [S("contracts.draft", "Draft it on our paper"), S("contracts.review.start", "Review against the playbook", 0), S("contracts.submit-approval", "Route for approval", 0), S("contracts.finalize", "Finalize key terms", 0), S("contracts.sign.request", "Send for signature", 0)],
+  },
+  {
+    key: "contract-deep-review", name: "Contract deep review", practiceArea: "Commercial / CLM",
+    description: "Draft, grade against the playbook, then produce an issues list and an obligations table.",
+    triggerKeywords: ["deep review", "full contract review"],
+    steps: [S("contracts.draft", "Draft / import the paper"), S("contracts.review.start", "Grade against the playbook", 0), S("contracts.issues-list", "Draft the issues list", 0), S("contracts.obligations-table", "Extract obligations", 0)],
+  },
+  {
+    key: "trademark", name: "Trademark clearance & filing", practiceArea: "IP",
+    description: "Open an IP matter, run a clearance screen with a memo, and prepare filing instructions.",
+    triggerKeywords: ["trademark clearance", "clear the mark"],
+    steps: [S("matter.create", "Open the trademark matter"), S("trademark.clearance", "Clearance search & memo", 0), S("trademark.file", "Prepare filing instructions", 0)],
+  },
+  {
+    key: "vendor", name: "Vendor onboarding", practiceArea: "Procurement",
+    description: "Open the matter, draft the DPA/MSA on our paper, and run a sanctions screen.",
+    triggerKeywords: ["onboard vendor", "new supplier"],
+    steps: [S("matter.create", "Open the vendor matter"), S("contracts.draft", "Draft the DPA / MSA"), S("risk.sanctions.screen", "Screen for sanctions")],
+  },
+  {
+    key: "breach", name: "Data breach response", practiceArea: "Privacy / Cyber",
+    description: "Open the incident (72-hour clock), open a response matter, preserve the evidence, and record the regulator notification.",
+    triggerKeywords: ["data breach", "ransomware", "security incident"],
+    steps: [S("privacy.incident.create", "Open the incident"), S("matter.create", "Open the response matter"), S("matter.legalhold.create", "Preserve the evidence", 1), S("privacy.incident.notify", "Record regulator notification", 0)],
+  },
+  {
+    key: "dsar", name: "Data-subject request", practiceArea: "Privacy",
+    description: "Open a privacy matter, file the DSAR, and collect the subject's records.",
+    triggerKeywords: ["data subject request", "copy of their data"],
+    steps: [S("matter.create", "Open the privacy matter"), S("privacy.dsar.create", "File the DSAR"), S("matter.review.start", "Collect the records", 0)],
+  },
+];
+
 const toDTO = (w: { id: string; name: string; description: string | null; triggerKeywords: string[]; stepsJson: unknown; isActive: boolean; updatedAt: Date }): OneLegalWorkflowDTO => ({
   id: w.id,
   name: w.name,
