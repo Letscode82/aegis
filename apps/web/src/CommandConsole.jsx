@@ -1355,7 +1355,7 @@ function navParamsForHistory(h) {
 
 // A multi-step workflow run in the Recent list: the request we ran, the ordered
 // steps we followed, and each step's outcome — expandable, each step a deep link.
-function RunGroupRow({ group, onNavigate }) {
+function RunGroupRow({ group, onNavigate, onReopenRun }) {
   const [open, setOpen] = useState(false);
   const steps = [...group.items].reverse(); // recorded desc → show chronological
   const anyError = group.items.some((h) => h.status === "error");
@@ -1370,6 +1370,11 @@ function RunGroupRow({ group, onNavigate }) {
           <div style={{ fontSize: 9.5, color: C.t4, fontFamily: M }}>Workflow · {steps.length} steps{anyError ? " · 1+ failed" : ""}</div>
         </span>
       </button>
+      {onReopenRun && group.request && (
+        <button type="button" onClick={() => onReopenRun(group.request)} title="Reopen the full plan in the ONE Legal window to continue it" style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", background: "transparent", border: "none", borderTop: `1px solid ${C.br}`, color: C.em, fontFamily: M, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer" }}>
+          <span aria-hidden="true">⟲</span> Reopen workflow in ONE Legal
+        </button>
+      )}
       {open && (
         <div style={{ padding: "2px 6px 6px" }}>
           {steps.map((h, i) => {
@@ -1394,7 +1399,7 @@ function RunGroupRow({ group, onNavigate }) {
 
 // Cowork-style right rail (à la Claude): Progress / Working folder / Context /
 // Skills, all derived from the live turns — no separate state.
-function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, onReopen, historyScope, onHistoryScope }) {
+function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, onReopen, onReopenRun, historyScope, onHistoryScope }) {
   const last = turns[turns.length - 1] || null;
   const progress = (() => {
     if (!last) return [];
@@ -1512,7 +1517,7 @@ function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, o
           : groupRecentRuns(history.slice(0, historyScope === "mine" ? 20 : 8)).map((g, gi) => {
             // A workflow run (2+ steps sharing one request) renders as an
             // expandable group — the request, the steps, and each outcome.
-            if (g.items.length > 1) return <RunGroupRow key={`run-${gi}`} group={g} onNavigate={onNavigate} />;
+            if (g.items.length > 1) return <RunGroupRow key={`run-${gi}`} group={g} onNavigate={onNavigate} onReopenRun={onReopenRun} />;
             // A single task keeps the one-row behaviour: reopen if it has a
             // saved answer, else navigate to its resource.
             const h = g.items[0];
@@ -2905,7 +2910,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         </>
       )}
         </div>
-        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onRunSkill={runSkill} onReopen={reopenTask} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
+        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onRunSkill={runSkill} onReopen={reopenTask} onReopenRun={planAndRun} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
       </div>
       {skillsOpen && <SkillsDrawer onRunSkill={runSkill} onClose={() => setSkillsOpen(false)} />}
     </div>
