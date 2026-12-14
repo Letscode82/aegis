@@ -158,6 +158,19 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     ],
   },
   {
+    key: "trademark-request",
+    label: "Trademark clearance & filing",
+    // A clearance / availability / registration request for a NEW mark (NOT
+    // infringement, which ip-enforcement owns). Placed BEFORE ip-enforcement so
+    // "clear the trademark X" routes here; keyed on clearance/registration cues
+    // so "someone is infringing our trademark" still routes to enforcement.
+    trigger: /\b(trademark|trade\s?mark|brand\s?name|word\s?mark)\b[^.]{0,40}\b(clear\w*|avail\w*|search|registrat\w*|register|file|filing|screen\w*|knock.?out)\b|\b(clear|screen|register|file|run (?:a )?(?:search|clearance))\b[^.]{0,30}\b(trademark|trade\s?mark|mark|brand\s?name|word\s?mark)\b|\btrademark (?:clearance|availability|application|registration|search)\b|\bcan we (?:use|register|trademark)\b[^.]{0,40}\b(?:the )?(?:name|mark|brand)\b/i,
+    build: (t) => [
+      { toolId: "matter.create", title: "Open the trademark matter", request: `Trademark clearance & filing: ${t}`, dependsOn: null },
+      { toolId: "trademark.clearance", title: "Run clearance search & draft the memo", request: t, dependsOn: 0 },
+    ],
+  },
+  {
     key: "ip-enforcement",
     label: "IP / trademark enforcement",
     // Someone is infringing / counterfeiting / misusing our brand or mark.

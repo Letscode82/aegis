@@ -30,7 +30,8 @@ import {
 import { createDsarRequest, createIncident, markRegulatorNotified, createAssessment, createRopa } from "@aegis/privacy";
 import { runAndPersistReview, approveInvoice } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
-import { prisma, logAudit, ReviewSetOrigin } from "@aegis/db";
+import { prisma, logAudit, ReviewSetOrigin, DocumentOwnerType } from "@aegis/db";
+import { screenTrademark } from "@aegis/intake/trademark";
 import { recordGovernedActionTicket } from "@aegis/intake/governed";
 import { screenAgainstSanctions } from "@aegis/intake/sanctions";
 import { createHash } from "crypto";
@@ -51,6 +52,10 @@ export interface ToolResult {
   /** Set by the playbook-review step: the review whose findings the console
    *  surfaces inline (accept / reject each redline before sign-off). */
   reviewId?: string;
+  /** A finished work product the step produced (e.g. a clearance memo). The
+   *  console renders it in-window — read + download — so the workflow ends with
+   *  its deliverable on the same screen, not only a link away. */
+  deliverable?: { title: string; markdown: string; documentId?: string };
 }
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
@@ -625,6 +630,111 @@ const legalHoldCreate: OneLegalTool<HoldArgs> = {
   },
 };
 
+// ── Trademark clearance (IP path) ────────────────────────────────────
+// A governed workflow that ends on its deliverable: screen a proposed mark
+// against the TrademarkMark dataset (deterministic phonetic + visual + class
+// similarity), then produce a clearance memo, persist it as a Document on the
+// matter, and return it so the analysis AND the memo land on the same ONE
+// Legal screen.
+function inferMark(text: string): string {
+  const t = (text || "").replace(/\s+/g, " ").trim();
+  const q = t.match(/["“'']([^"”'']{2,40})["”'']/); // a quoted mark
+  if (q && q[1]) return q[1].trim();
+  const m = t.match(/\b(?:mark|trademark|trade\s?mark|brand|wordmark|word\s?mark)\s+(?:called\s+|named\s+)?["'']?([A-Z][\w-]{1,30})/i);
+  if (m && m[1]) return m[1].trim();
+  return "";
+}
+function parseClasses(raw: string): number[] {
+  return (raw || "").split(/[,\s]+/).map((c) => parseInt(c, 10)).filter((n) => Number.isFinite(n) && n >= 1 && n <= 45);
+}
+type TMScreen = { status: string; conflicts: Array<{ wordMark: string; score: number; basis: string[]; classes: number[]; status: string }>; screened: number; listAsOf: string | null; sources: string[] };
+function buildClearanceMemo(mark: string, classes: number[], goods: string, screen: TMScreen): string {
+  const date = new Date().toISOString().slice(0, 10);
+  const determination = screen.status === "clear" ? "CLEAR — no blocking conflicts in the screened dataset"
+    : screen.status === "conflict" ? "CONFLICTS IDENTIFIED — do not adopt without a full search"
+      : "INCONCLUSIVE — data unavailable/stale; a formal registry search is required";
+  const recommendation = screen.status === "clear"
+    ? "The preliminary knock-out screen surfaced no confusingly similar marks in the relevant classes. Subject to a full availability search, the mark appears available to file. Recommend proceeding to a formal clearance search, then filing in the identified classes."
+    : screen.status === "conflict"
+      ? "One or more confusingly similar marks were identified in overlapping classes. Adopting the mark as-is carries registration-refusal and infringement risk. Recommend (a) a full availability search, (b) a distinguishable variant, or (c) a coexistence/consent strategy with the senior holder."
+      : "The screening dataset is unavailable or stale, so no reliable determination can be made. Do not rely on this as an all-clear. Commission a full registry / availability search before any filing decision.";
+  const conflictLines = screen.conflicts.length
+    ? screen.conflicts.map((c, i) => `${i + 1}. **${c.wordMark}** — classes ${c.classes.join(", ") || "—"} · ${Math.round(c.score * 100)}% similarity (${c.basis.join(", ") || "n/a"}) · ${c.status}`).join("\n")
+    : "_None found in the screened dataset._";
+  return [
+    `# Trademark Clearance Memo — ${mark}`, ``,
+    `**Date:** ${date}  `,
+    `**Proposed mark:** ${mark}  `,
+    `**Nice classes:** ${classes.join(", ") || "—"}  `,
+    `**Goods / services:** ${goods || "—"}  `,
+    `**Marks screened:** ${screen.screened}${screen.listAsOf ? ` (data as of ${screen.listAsOf.slice(0, 10)})` : ""}  `,
+    `**Registries queried:** ${screen.sources.length ? screen.sources.join(", ") : "local dataset only"}`, ``,
+    `## Determination`, `**${determination}**`, ``,
+    `## Recommendation`, recommendation, ``,
+    `## Conflicting / similar marks`, conflictLines, ``,
+    `---`,
+    `*Preliminary knock-out screen (deterministic phonetic + visual + class similarity). This is not a formal legal opinion; a full registry / availability search is recommended before filing.*`,
+  ].join("\n");
+}
+
+interface TrademarkArgs { matterId: string; mark: string; classes: number[]; goods: string }
+
+const trademarkClearance: OneLegalTool<TrademarkArgs> = {
+  id: "trademark.clearance",
+  label: "Clearance search & memo",
+  kind: "write",
+  permission: Permission.IntakeCreateTicket,
+  resourceType: "Document",
+  needsTarget: { kind: "matter", label: "Matter" },
+  fields: [
+    { key: "mark", label: "Proposed mark", type: "text", required: true, placeholder: "AURORA", infer: inferMark },
+    { key: "classes", label: "Nice classes (e.g. 9, 42)", type: "text", placeholder: "9, 42" },
+    { key: "goods", label: "Goods / services", type: "text", placeholder: "SaaS legal-ops platform" },
+  ],
+  deriveArgs: (text, targetId, values) => ({
+    matterId: targetId || "",
+    mark: (fieldStr(values, "mark") || inferMark(text)).slice(0, 80),
+    classes: parseClasses(fieldStr(values, "classes")),
+    goods: fieldStr(values, "goods").slice(0, 300),
+  }),
+  summary: (args) => `Screen "${args.mark || "the mark"}"${args.classes.length ? ` in class(es) ${args.classes.join(", ")}` : ""} and produce a clearance memo`,
+  run: async (args, user) => {
+    const mark = args.mark || "the proposed mark";
+    const screen = (await screenTrademark(mark, args.classes)) as TMScreen;
+    const markdown = buildClearanceMemo(mark, args.classes, args.goods, screen);
+    const title = `Trademark Clearance — ${mark}`;
+    let documentId: string | undefined;
+    try {
+      const doc = await prisma.document.create({
+        data: {
+          organizationId: user.organizationId,
+          name: title,
+          mimeType: "text/markdown",
+          sizeBytes: markdown.length,
+          storageUrl: `inline://trademark-clearance/${args.matterId || user.id}/${Date.now().toString(36)}`,
+          ownerType: args.matterId ? DocumentOwnerType.MATTER : DocumentOwnerType.CONSOLE,
+          ownerId: args.matterId || user.id,
+          uploadedBy: user.id,
+          extractedText: markdown,
+        },
+        select: { id: true },
+      });
+      documentId = doc.id;
+    } catch { /* the deliverable is still returned in-window if persistence hiccups */ }
+    const n = screen.conflicts.length;
+    const statusWord = screen.status === "clear" ? "CLEAR" : screen.status === "conflict" ? "CONFLICTS" : "INCONCLUSIVE";
+    const detail = `${statusWord} — ${n} similar mark${n === 1 ? "" : "s"} across ${screen.screened} screened. Clearance memo ready below.`;
+    return {
+      resourceId: documentId || args.matterId || `tm:${mark}`.slice(0, 120),
+      resourceLabel: title,
+      label: "Clearance memo",
+      navigate: "trademark",
+      detail,
+      deliverable: { title, markdown, documentId },
+    };
+  },
+};
+
 // Sanctions / denied-party screening (Risk & vendors path). A governed READ:
 // it runs the OFAC screen and surfaces clear / hit / unavailable. Best-effort
 // name extraction from the request; the screener handles an empty/short name
@@ -881,6 +991,7 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [dpiaCreate.id]: dpiaCreate as OneLegalTool<unknown>,
   [ropaCreate.id]: ropaCreate as OneLegalTool<unknown>,
   [legalHoldCreate.id]: legalHoldCreate as OneLegalTool<unknown>,
+  [trademarkClearance.id]: trademarkClearance as OneLegalTool<unknown>,
   [invoiceReview.id]: invoiceReview as OneLegalTool<unknown>,
   [invoiceApprove.id]: invoiceApprove as OneLegalTool<unknown>,
   [sanctionsScreen.id]: sanctionsScreen as OneLegalTool<unknown>,
