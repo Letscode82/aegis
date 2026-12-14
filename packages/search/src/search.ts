@@ -34,7 +34,11 @@ async function semanticOnly(input: SemanticSearchInput): Promise<SearchHit[]> {
   // rather than inlining. An explicit empty array means "nothing in scope".
   const ownerIds = input.ownerIds;
   if (ownerIds && ownerIds.length === 0) return [];
+  // SP1b — ReBAC allow-list. An explicit empty set means "nothing authorized".
+  const allowedDocumentIds = input.allowedDocumentIds;
+  if (allowedDocumentIds && allowedDocumentIds.length === 0) return [];
 
+  const idArrayLiteral = (ids: string[]) => `{${ids.map((id) => `"${String(id).replace(/["\\]/g, "")}"`).join(",")}}`;
   const params: unknown[] = [vectorLiteral(qvec), input.organizationId, embedded.model];
   let ownerClause = "";
   if (owners.length > 0) {
@@ -44,9 +48,14 @@ async function semanticOnly(input: SemanticSearchInput): Promise<SearchHit[]> {
   if (ownerIds && ownerIds.length > 0) {
     // Bind as a Postgres array-literal string (same approach as ownerTypes) —
     // the raw driver casts $n::text[]. Ids are quoted + sanitized defensively.
-    const literal = `{${ownerIds.map((id) => `"${String(id).replace(/["\\]/g, "")}"`).join(",")}}`;
-    params.push(literal);
+    params.push(idArrayLiteral(ownerIds));
     ownerClause += ` AND "ownerId" = ANY($${params.length}::text[])`;
+  }
+  if (allowedDocumentIds && allowedDocumentIds.length > 0) {
+    // Security trim: only embeddings of authorized documents. Rows with a null
+    // documentId (non-document resources) are excluded from an ACL-scoped query.
+    params.push(idArrayLiteral(allowedDocumentIds));
+    ownerClause += ` AND "documentId" = ANY($${params.length}::text[])`;
   }
   params.push(limit);
   const limitParam = `$${params.length}`;
