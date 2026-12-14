@@ -37,6 +37,13 @@ const SUGGEST_LADDER_RULES=[
 ];
 function suggestLadderKey(type){const t=String(type||"");for(const[re,k]of SUGGEST_LADDER_RULES)if(re.test(t))return k;return "";}
 
+// One workflow, one ladder: some governed resources run their OWN authoritative
+// module ladder (contracts route for approval on an entityType="Contract"
+// workflow — real stages + AI risk review). For those the Cockpit shows THAT
+// instance (read-only, "Open in Contracts →") instead of a parallel skeleton on
+// the intake ticket. Keep in sync with the server's RESOURCE_OWNS_MODULE_LADDER.
+const RESOURCE_LADDER_ENTITY={ Contract:"Contract", ContractReview:"Contract" };
+
 export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
   const[instance,setInstance]=useState(null);
   const[definitions,setDefinitions]=useState([]);
@@ -46,10 +53,37 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
   const[sendBackTo,setSendBackTo]=useState("");
   const[changing,setChanging]=useState(false);
   const[changeKey,setChangeKey]=useState("");
+  // Set when the rendered instance belongs to a resource's own module ladder
+  // (not this intake ticket), so the card renders read-only + a deep link.
+  const[foreign,setForeign]=useState(false);
+
+  // Does this ticket link a governed resource that owns its own ladder?
+  const gov=ticket?.aiTriage&&ticket.aiTriage.governed?ticket.aiTriage:null;
+  const resEntityType=gov&&RESOURCE_LADDER_ENTITY[gov.resourceType]&&gov.resourceId?RESOURCE_LADDER_ENTITY[gov.resourceType]:null;
+  const resEntityId=resEntityType?gov.resourceId:null;
+  const contractHref=resEntityType==="Contract"&&resEntityId?`/?view=contracts&contract=${encodeURIComponent(resEntityId)}`:null;
 
   const load=useCallback(async()=>{
     if(!ticket?.id) return;
     try{
+      // 1) The resource's own module ladder is authoritative — prefer it.
+      if(resEntityType&&resEntityId){
+        const r=await fetch(`/api/workflows/instances?entityType=${encodeURIComponent(resEntityType)}&entityId=${encodeURIComponent(resEntityId)}`);
+        if(r.ok){
+          const d=await r.json();
+          const inst=(d.instances&&d.instances[0])||null;
+          // Render the resource's ladder read-only, but DON'T lift it to the
+          // Cockpit's act-panel: advancing a Contract-entity instance through
+          // the generic workflow endpoint would skip the contracts module's
+          // side effects (status transition, AI risk review). Approvals happen
+          // in Contracts (deep link); here it's a mirror. So onInstance(null).
+          if(inst){setInstance(inst);setForeign(true);if(onInstance) onInstance(null);return;}
+        }
+        // Resource owns the ladder but hasn't been routed for approval yet.
+        // Don't offer to start a duplicate on the ticket — the module owns it.
+        setInstance(null);setForeign(false);if(onInstance) onInstance(null);return;
+      }
+      // 2) Otherwise the ladder runs on the intake ticket itself.
       const [instResp,defResp]=await Promise.all([
         fetch(`/api/workflows/instances?entityType=intake_ticket&entityId=${encodeURIComponent(ticket.id)}`),
         fetch(`/api/workflows/definitions`),
@@ -57,7 +91,7 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
       if(instResp.ok){
         const data=await instResp.json();
         const inst=(data.instances&&data.instances[0])||null;
-        setInstance(inst);
+        setInstance(inst);setForeign(false);
         if(onInstance) onInstance(inst);
       }
       if(defResp.ok){
@@ -71,9 +105,9 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
         if(sug&&defs.some(x=>x.key===sug)) setPickKey(prev=>prev||sug);
       }
     }catch{/* card is best-effort — no ladder, no noise */}
-  },[ticket?.id]);
+  },[ticket?.id,resEntityType,resEntityId]);
 
-  useEffect(()=>{setInstance(null);setError(null);setSendBackTo("");setPickKey("");load();},[load,refreshKey]);
+  useEffect(()=>{setInstance(null);setForeign(false);setError(null);setSendBackTo("");setPickKey("");load();},[load,refreshKey]);
 
   const startLadder=async()=>{
     if(!pickKey) return;
@@ -90,6 +124,14 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
     finally{setBusy(false);}
   };
 
+  // No running ladder, but the resource owns the ladder (contract not yet
+  // routed for approval): point to Contracts rather than offer a duplicate.
+  if(!instance&&resEntityType){
+    return <div style={{padding:"11px 14px",marginBottom:10,background:C.s1,border:`1px dashed ${C.br}`,borderRadius:4}}>
+      <div style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:6}}>Governance ladder · managed in Contracts</div>
+      <div style={{fontSize:10.5,fontFamily:M,color:C.t2,lineHeight:1.5}}>The approval ladder for this contract starts when it is routed for approval.{contractHref&&<> <a href={contractHref} style={{color:C.pp,textDecoration:"underline"}}>Open in Contracts →</a></>}</div>
+    </div>;
+  }
   // No running ladder — offer to start one (when the library exists).
   if(!instance){
     if(definitions.length===0) return null;
@@ -158,9 +200,11 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
         <div style={{fontSize:9,fontFamily:M,letterSpacing:1,textTransform:"uppercase",color:done?(instance.status==="COMPLETED"?C.gn:C.t3):C.am}}>
           {done?instance.status:`Step ${instance.currentStepOrder} · ${currentStep?.name||""}`}
         </div>
-        {definitions.length>0&&<span onClick={()=>setChanging(c=>!c)} title="Change the ladder assigned to this ticket" style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:.5,cursor:"pointer",textTransform:"uppercase"}}>⟳ change</span>}
+        {foreign&&contractHref&&<a href={contractHref} title="This ladder runs in the Contracts module — approve stages there" style={{fontSize:9,fontFamily:M,color:C.pp,letterSpacing:.5,textTransform:"uppercase",textDecoration:"none"}}>Open in Contracts →</a>}
+        {!foreign&&definitions.length>0&&<span onClick={()=>setChanging(c=>!c)} title="Change the ladder assigned to this ticket" style={{fontSize:9,fontFamily:M,color:C.t3,letterSpacing:.5,cursor:"pointer",textTransform:"uppercase"}}>⟳ change</span>}
       </div>
     </div>
+    {foreign&&<div style={{fontSize:9,fontFamily:M,color:C.t4,letterSpacing:.3,marginTop:-2,marginBottom:8}}>Same ladder shown in Contracts — approve each stage there.</div>}
 
     {changing&&<div style={{display:"flex",gap:7,alignItems:"center",flexWrap:"wrap",marginBottom:10,padding:"7px 8px",background:C.s2,borderRadius:3}}>
       <select value={changeKey} onChange={e=>setChangeKey(e.target.value)} style={{background:C.s1,border:`1px solid ${C.br}`,color:C.t2,fontSize:9.5,fontFamily:M,padding:"3px 5px",borderRadius:3,maxWidth:220}}>
@@ -180,7 +224,7 @@ export function WorkflowLadderCard({ticket,onInstance,hideActions,refreshKey}){
       </div>)}
     </div>
 
-    {!hideActions&&!done&&<div style={{display:"flex",gap:7,alignItems:"center",flexWrap:"wrap"}}>
+    {!hideActions&&!foreign&&!done&&<div style={{display:"flex",gap:7,alignItems:"center",flexWrap:"wrap"}}>
       {btn("✓ Approve step",C.gn,()=>act("approve"),busy)}
       {previousSteps.length>0&&<>
         <select value={sendBackTo} onChange={e=>setSendBackTo(e.target.value)} style={{background:C.s1,border:`1px solid ${C.br}`,color:C.t2,fontSize:9.5,fontFamily:M,padding:"3px 5px",borderRadius:3}}>
