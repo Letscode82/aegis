@@ -111,6 +111,45 @@ export async function updateWorkflow(organizationId: string, id: string, value: 
   return toDTO(row);
 }
 
+/** A built spine from an authored workflow — same shape the code recipes emit. */
+export interface AuthoredSpine {
+  label: string;
+  workflowId: string;
+  steps: Array<{ toolId: string; title: string; request: string; dependsOn: number | null }>;
+}
+
+/**
+ * G1-2 — detect an authored workflow for a request. Consulted AFTER the code
+ * recipes (they take precedence) and BEFORE the AI planner. A match is any
+ * active workflow one of whose trigger keywords appears in the (lowercased)
+ * text; the most recently updated match wins. Each step's request is the
+ * original text, so the governed tool derives its args + guided fields exactly
+ * as the code recipes do.
+ */
+export async function detectAuthoredWorkflow(organizationId: string, text: string): Promise<AuthoredSpine | null> {
+  const t = (text || "").replace(/\s+/g, " ").trim();
+  if (t.length < 3) return null;
+  const lower = t.toLowerCase();
+  let rows;
+  try {
+    rows = await prisma.oneLegalWorkflow.findMany({ where: { organizationId, isActive: true }, orderBy: { updatedAt: "desc" }, take: 200, select: { id: true, name: true, triggerKeywords: true, stepsJson: true } });
+  } catch {
+    return null; // table not deployed / transient — fall through to the AI planner
+  }
+  for (const w of rows) {
+    const kws = Array.isArray(w.triggerKeywords) ? w.triggerKeywords : [];
+    if (!kws.some((k) => k && lower.includes(String(k).toLowerCase()))) continue;
+    const steps = (Array.isArray(w.stepsJson) ? w.stepsJson : []) as unknown as WorkflowStepInput[];
+    if (steps.length === 0) continue;
+    return {
+      label: w.name,
+      workflowId: w.id,
+      steps: steps.map((s) => ({ toolId: s.toolId, title: s.title, request: t, dependsOn: s.dependsOn ?? null })),
+    };
+  }
+  return null;
+}
+
 export async function deleteWorkflow(organizationId: string, id: string, actorId: string): Promise<boolean> {
   const existing = await prisma.oneLegalWorkflow.findFirst({ where: { id, organizationId }, select: { id: true, name: true } });
   if (!existing) return false;

@@ -19,6 +19,7 @@ import { assertAndAudit } from "../../../lib/authz";
 import { planTasks } from "../../../lib/one-legal/plan-tasks";
 import { toolProposalFor, proposalForTool } from "../../../lib/one-legal/tools";
 import { detectSpine } from "../../../lib/one-legal/spine";
+import { detectAuthoredWorkflow } from "../../../lib/custom-workflows";
 
 // Vercel: AI generation (Claude calls) can run 20-40s; the default ~10s
 // function timeout truncates it into a degraded fallback. Give it room.
@@ -43,6 +44,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (spine) {
       const spineTasks = spine.map((step) => ({ title: step.title, request: step.request, tool: proposalForTool(step.toolId, step.request), dependsOn: step.dependsOn }));
       return res.status(200).json({ ok: true, spine: true, tasks: spineTasks });
+    }
+
+    // G1-2 — authored workflows (built in-app) run through the same graph.
+    const authored = await detectAuthoredWorkflow(user.organizationId, text);
+    if (authored) {
+      const authoredTasks = authored.steps.map((step) => ({ title: step.title, request: step.request, tool: proposalForTool(step.toolId, step.request), dependsOn: step.dependsOn }));
+      return res.status(200).json({ ok: true, spine: true, tasks: authoredTasks });
     }
 
     const tasks = await planTasks(text);
