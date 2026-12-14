@@ -6,7 +6,7 @@
  * the caller.
  */
 import { randomBytes } from "node:crypto";
-import { sha256Hex } from "@aegis/db";
+import { sha256Hex, resolveAppBaseUrl } from "@aegis/db";
 
 export function generateRawToken(): string {
   return randomBytes(24).toString("base64url");
@@ -21,9 +21,7 @@ export function tokenUsable(row: { status: string; expiresAt: Date }, now: Date)
   return row.expiresAt.getTime() > now.getTime();
 }
 
-/** Build the portal URL for a raw token. Relative when no base is configured
- *  (email needs an absolute URL — set APP_BASE_URL / NEXT_PUBLIC_APP_URL). */
+/** Absolute DSAR-portal URL for a raw token (always resolves to a real host). */
 export function portalUrl(rawToken: string): string {
-  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
-  return `${base}/dsar-portal/${rawToken}`;
+  return `${resolveAppBaseUrl()}/dsar-portal/${rawToken}`;
 }

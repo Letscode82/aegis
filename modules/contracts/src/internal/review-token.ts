@@ -13,7 +13,7 @@
  * routes. Governance is the product.
  */
 import { randomBytes } from "node:crypto";
-import { prisma, logAudit, sha256Hex } from "@aegis/db";
+import { prisma, logAudit, sha256Hex, resolveAppBaseUrl } from "@aegis/db";
 import { getContractDetail, type ContractDetail } from "./reads";
 import { addExternalContractComment, listContractComments, type ContractCommentDTO } from "./comments";
 import { sendContractReviewInvite } from "./notify";
@@ -57,10 +57,9 @@ export function tokenUsable(
   return { ok: true, reason: "ok" };
 }
 
-/** Build the portal URL. Relative when no base is configured. */
+/** Absolute review-portal URL (always resolves to a real host). */
 export function reviewUrl(rawToken: string): string {
-  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
-  return `${base}/contract-review/${rawToken}`;
+  return `${resolveAppBaseUrl()}/contract-review/${rawToken}`;
 }
 
 // ── DTOs ─────────────────────────────────────────────────────────────
