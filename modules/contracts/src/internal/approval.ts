@@ -372,6 +372,7 @@ export async function submitContractForApproval(
   organizationId: string,
   contractId: string,
   actor: ContractApprovalActor,
+  opts?: { ladderKey?: string | null },
 ): Promise<ContractApprovalStateDTO> {
   const contract = await loadContract(organizationId, contractId);
   if (!SUBMITTABLE.has(contract.status)) {
@@ -382,14 +383,20 @@ export async function submitContractForApproval(
     throw new Error("An approval ladder is already running for this contract.");
   }
 
-  // Choose the ladder: an admin routing rule if one matches, else the request-
-  // driven default (NDA fast-track vs the full commercial ladder), guarded by
-  // what's actually seeded for this org.
-  const ladder = await resolveLadderForContract(organizationId, {
-    type: contract.type,
-    value: contract.value,
-    perspective: contract.perspective,
-  });
+  // Choose the ladder. A reviewer-selected ladder (opts.ladderKey) wins when it
+  // is a seeded, active ladder; otherwise fall back to the admin routing rule /
+  // request-driven default (NDA fast-track vs the full commercial ladder).
+  let ladder: LadderSelection;
+  const picked = opts?.ladderKey?.trim() || null;
+  if (picked && (await ladderExists(organizationId, picked))) {
+    ladder = { key: picked, reason: "Ladder selected by the reviewer." };
+  } else {
+    ladder = await resolveLadderForContract(organizationId, {
+      type: contract.type,
+      value: contract.value,
+      perspective: contract.perspective,
+    });
+  }
 
   const instance = await startWorkflow({
     organizationId,

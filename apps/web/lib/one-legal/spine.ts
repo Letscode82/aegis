@@ -139,6 +139,7 @@ export const SPINE_RECIPES: SpineRecipe[] = [
       { toolId: "contracts.draft", title: "Draft it on our paper", request: t, dependsOn: null },
       { toolId: "contracts.review.start", title: "Review it against our playbook", request: t, dependsOn: 0 },
       { toolId: "contracts.submit-approval", title: "Route it for approval", request: t, dependsOn: 0 },
+      { toolId: "contracts.finalize", title: "Finalize key terms before signature", request: t, dependsOn: 0 },
       { toolId: "contracts.sign.request", title: "Send it for signature", request: t, dependsOn: 0 },
     ],
   },

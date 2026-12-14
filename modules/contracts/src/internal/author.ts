@@ -36,6 +36,11 @@ export interface AuthorContractInput {
   /** Explicit body when authoring without a template (or overriding one). */
   body?: string | null;
   counterpartyId?: string | null;
+  /** Free-text counterparty name (the other side). When no counterpartyId is
+   *  given, this is resolved to a Counterparty (find-or-create, type COMPANY)
+   *  so the authored contract carries a real party link — otherwise the detail
+   *  header shows a blank "Counterparty —". */
+  counterpartyName?: string | null;
   matterId?: string | null;
   value?: number | null;
   currency?: string | null;
@@ -124,14 +129,34 @@ export async function authorContractFromTemplate(
     unresolvedClauses = assembled.unresolved;
   }
 
-  // Build the substitution context: caller-supplied vars + a few derived.
+  // Resolve the party. An explicit counterpartyId wins; otherwise a free-text
+  // counterpartyName is resolved to a Counterparty (find-or-create) so the
+  // authored contract links a real party and the detail header isn't blank.
+  let counterpartyId: string | null = input.counterpartyId ?? null;
   let counterpartyName: string | null = null;
-  if (input.counterpartyId) {
+  if (counterpartyId) {
     const cp = await prisma.counterparty.findFirst({
-      where: { id: input.counterpartyId, organizationId },
+      where: { id: counterpartyId, organizationId },
       select: { name: true },
     });
     counterpartyName = cp?.name ?? null;
+  } else if (input.counterpartyName?.trim()) {
+    const name = input.counterpartyName.trim().slice(0, 200);
+    const existing = await prisma.counterparty.findFirst({
+      where: { organizationId, name: { equals: name, mode: "insensitive" } },
+      select: { id: true, name: true },
+    });
+    if (existing) {
+      counterpartyId = existing.id;
+      counterpartyName = existing.name;
+    } else {
+      const created = await prisma.counterparty.create({
+        data: { organizationId, name, type: "COMPANY" },
+        select: { id: true, name: true },
+      });
+      counterpartyId = created.id;
+      counterpartyName = created.name;
+    }
   }
   const vars: Record<string, string | null | undefined> = {
     ...(input.variables ?? {}),
@@ -149,7 +174,7 @@ export async function authorContractFromTemplate(
       title: input.title.trim(),
       type: input.type.trim(),
       status: "DRAFT",
-      counterpartyId: input.counterpartyId ?? null,
+      counterpartyId: counterpartyId,
       matterId: input.matterId ?? null,
       value: input.value ?? null,
       currency: input.currency ?? "USD",
