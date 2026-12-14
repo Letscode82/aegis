@@ -1456,9 +1456,11 @@ function LadderCard({ turn }) {
 function groupRecentRuns(items) {
   const groups = [];
   for (const h of items) {
-    const key = (h.request || "").trim();
+    // Prefer the persisted run id (O3); fall back to shared request text for
+    // older rows recorded before the column existed.
+    const key = h.workflowRunId ? `run:${h.workflowRunId}` : `req:${(h.request || "").trim()}`;
     const last = groups[groups.length - 1];
-    if (key && last && last.key === key) last.items.push(h);
+    if ((h.workflowRunId || (h.request || "").trim()) && last && last.key === key) last.items.push(h);
     else groups.push({ key, request: h.request, items: [h] });
   }
   return groups;
@@ -2688,7 +2690,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
           // workflow and "Reopen workflow" re-plans the real command. The tool
           // already executed with its own per-step request.
           if (tk.result || tk.toolResult || tk.error) rec(`c-${tk.id}`, {
-            title: tk.title, request: t.request, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
+            title: tk.title, request: t.request, runId: t.workflowRunId, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
             resourceType: tk.toolResult ? tk.toolResult.label : (tk.result ? "IntakeTicket" : undefined),
             resourceId: tk.toolResult?.resourceId || tk.result?.ticketId, resourceLabel: tk.toolResult?.resourceLabel || tk.result?.ticketId,
             navigate: tk.toolResult?.navigate || (tk.result ? "intake" : undefined), error: tk.error,

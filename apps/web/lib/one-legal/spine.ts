@@ -168,6 +168,7 @@ export const SPINE_RECIPES: SpineRecipe[] = [
     build: (t) => [
       { toolId: "matter.create", title: "Open the trademark matter", request: `Trademark clearance & filing: ${t}`, dependsOn: null },
       { toolId: "trademark.clearance", title: "Run clearance search & draft the memo", request: t, dependsOn: 0 },
+      { toolId: "trademark.file", title: "Prepare the filing instructions", request: t, dependsOn: 0 },
     ],
   },
   {

@@ -54,6 +54,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           navigate: str(b.navigate, 40),
           error: str(b.error, 500),
           answerSnapshot,
+          workflowRunId: str(b.runId, 80),
         },
       });
     } catch { /* tables not deployed yet → best-effort no-op */ }

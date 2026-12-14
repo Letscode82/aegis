@@ -29,6 +29,7 @@ const KNOWN_TOOL_IDS = new Set([
   "risk.sanctions.screen",
   "matter.task.create",
   "trademark.clearance",
+  "trademark.file",
 ]);
 
 describe("ONE Legal spine recipes", () => {
