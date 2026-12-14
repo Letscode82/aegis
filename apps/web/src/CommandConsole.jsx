@@ -468,6 +468,7 @@ function CompoundCard({ turn, onOpenTicket, onOpenCockpit, onFollowUp, onApprove
                   <div style={{ fontSize: 11.5, color: C.t2, lineHeight: 1.45 }}>{task.toolResult.detail}</div>
                 )}
                 {task.toolResult.reviewId && <ReviewRedlines reviewId={task.toolResult.reviewId} />}
+                {task.toolResult.deliverable && <DeliverableCard deliverable={task.toolResult.deliverable} />}
               </div>
             )}
             {task.result && <ResultCard result={task.result} onOpenTicket={onOpenTicket} onOpenCockpit={onOpenCockpit} onFollowUp={onFollowUp} />}
@@ -970,6 +971,50 @@ function ReviewRedlines({ reviewId }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+// A finished work product a governed step produced (e.g. a trademark clearance
+// memo) — shown in-window so the workflow ends with its deliverable on the same
+// screen: read it, copy it, or download it as a Word file. Reuses the artifact
+// docx exporter.
+function DeliverableCard({ deliverable }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const resp = await fetch("/api/one-legal/artifact-docx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: deliverable.title, content: deliverable.markdown }) });
+      if (!resp.ok) throw new Error("export failed");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const slug = (deliverable.title || "deliverable").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "deliverable";
+      a.download = `${slug}.docx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Word document downloaded.");
+    } catch {
+      toast.error("Couldn’t export the Word file — retry, or use Copy.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(deliverable.markdown); toast.success("Copied to clipboard."); } catch { toast.error("Couldn’t copy."); } };
+  return (
+    <div style={{ marginTop: 8, border: `1px solid ${C.em}55`, borderRadius: 8, overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: C.s1, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 9, fontFamily: M, color: C.em, border: `1px solid ${C.em}`, borderRadius: 4, padding: "1px 7px", letterSpacing: 0.6, textTransform: "uppercase", flexShrink: 0 }}>Deliverable</span>
+        <span style={{ fontSize: 12, fontFamily: SR, color: C.t1, flex: 1, minWidth: 120, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{deliverable.title}</span>
+        <button type="button" onClick={() => setOpen((o) => !o)} style={{ ...ghostBtn, fontSize: 10, padding: "4px 9px" }}>{open ? "Hide" : "Show"}</button>
+        <button type="button" onClick={copy} style={{ ...ghostBtn, fontSize: 10, padding: "4px 9px" }}>Copy</button>
+        <button type="button" onClick={download} disabled={downloading} style={{ ...primaryBtn, fontSize: 10, padding: "4px 11px", opacity: downloading ? 0.6 : 1 }}>{downloading ? "…" : "Download .docx"}</button>
+      </div>
+      {open && <div style={{ padding: "12px 14px", maxHeight: 360, overflowY: "auto", background: C.bg, fontFamily: SR, fontSize: 13, lineHeight: 1.6, color: C.t1, whiteSpace: "pre-wrap" }}>{deliverable.markdown}</div>}
     </div>
   );
 }

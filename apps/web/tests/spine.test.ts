@@ -28,6 +28,7 @@ const KNOWN_TOOL_IDS = new Set([
   "spend.invoice.approve",
   "risk.sanctions.screen",
   "matter.task.create",
+  "trademark.clearance",
 ]);
 
 describe("ONE Legal spine recipes", () => {
@@ -39,6 +40,9 @@ describe("ONE Legal spine recipes", () => {
       ["A customer wants a copy of all their personal data.", "privacy-access"],
       ["Someone is selling counterfeit products using our brand.", "ip-enforcement"],
       ["A competitor is infringing our trademark.", "ip-enforcement"],
+      ["Clear the trademark “Aurora” for our new product.", "trademark-request"],
+      ["Run a trademark clearance search for BRANDNAME in class 9.", "trademark-request"],
+      ["Can we register the name Helios as a trademark?", "trademark-request"],
     ];
     for (const [text, key] of cases) {
       expect(detectSpineRecipe(text)?.key, text).toBe(key);
