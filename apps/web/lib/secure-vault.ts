@@ -68,6 +68,70 @@ export async function accessibleVaultDocIds(organizationId: string, userId: stri
   return vaultDocIds.filter((id) => accessible.has(id));
 }
 
+/**
+ * SP1d — access defensibility export. "Who could see what, when" for a secure
+ * room: the current membership, the document roster, and the full chain-sealed
+ * grant/revoke timeline with actor + subject names resolved. The underlying
+ * AuditLog is cryptographically chained (D11), so this history is tamper-evident.
+ */
+export interface VaultAccessReport {
+  $schema: "aegis.secure-project.access-report.v1";
+  generatedAt: string;
+  chainSealed: true;
+  vault: { id: string; name: string; isSecure: boolean; matterId: string | null; createdAt: string };
+  members: Array<{ userId: string; name: string | null; email: string | null; role: VaultRole }>;
+  documents: Array<{ id: string; name: string; uploadedAt: string }>;
+  accessHistory: Array<{ at: string; action: string; actorId: string | null; actorName: string | null; subjectUserId: string | null; subjectName: string | null; role: string | null; detail: string | null }>;
+}
+
+export async function exportVaultAccessReport(organizationId: string, vaultId: string): Promise<VaultAccessReport | null> {
+  const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId }, select: { id: true, name: true, isSecure: true, matterId: true, createdAt: true } });
+  if (!vault) return null;
+
+  const [members, documents, vaultRows, docRows] = await Promise.all([
+    listVaultMembers(organizationId, vaultId),
+    prisma.document.findMany({ where: { organizationId, ownerType: "VAULT", ownerId: vaultId }, orderBy: { uploadedAt: "desc" }, select: { id: true, name: true, uploadedAt: true } }),
+    // grants / revokes / room creation (resourceType=Vault)
+    prisma.auditLog.findMany({ where: { organizationId, resourceType: "Vault", resourceId: vaultId }, orderBy: { timestamp: "asc" }, select: { action: true, actorId: true, beforeJson: true, afterJson: true, timestamp: true } }),
+    // documents added to this room
+    prisma.auditLog.findMany({ where: { organizationId, action: "vault.document.added", afterJson: { path: ["vaultId"], equals: vaultId } }, orderBy: { timestamp: "asc" }, select: { action: true, actorId: true, afterJson: true, timestamp: true } }),
+  ]);
+
+  // Resolve actor + subject names in one round-trip.
+  const ids = new Set<string>();
+  for (const m of members) ids.add(m.userId);
+  const subjectOf = (j: unknown): { userId: string | null; role: string | null } => {
+    const o = (j && typeof j === "object" ? j : {}) as Record<string, unknown>;
+    return { userId: typeof o.userId === "string" ? o.userId : null, role: typeof o.role === "string" ? o.role : null };
+  };
+  for (const r of vaultRows) { if (r.actorId) ids.add(r.actorId); const s = subjectOf(r.afterJson ?? r.beforeJson); if (s.userId) ids.add(s.userId); }
+  for (const r of docRows) { if (r.actorId) ids.add(r.actorId); }
+  const users = await prisma.user.findMany({ where: { id: { in: [...ids] } }, select: { id: true, name: true } });
+  const nameOf = new Map(users.map((u) => [u.id, u.name]));
+
+  const history = [
+    ...vaultRows.map((r) => {
+      const s = subjectOf(r.action === "vault.access.revoked" ? r.beforeJson : r.afterJson);
+      const detail = r.action === "vault.created" ? "Room created" : null;
+      return { at: new Date(r.timestamp).toISOString(), action: r.action, actorId: r.actorId, actorName: r.actorId ? nameOf.get(r.actorId) ?? null : null, subjectUserId: s.userId, subjectName: s.userId ? nameOf.get(s.userId) ?? null : null, role: s.role, detail };
+    }),
+    ...docRows.map((r) => {
+      const o = (r.afterJson && typeof r.afterJson === "object" ? r.afterJson : {}) as Record<string, unknown>;
+      return { at: new Date(r.timestamp).toISOString(), action: r.action, actorId: r.actorId, actorName: r.actorId ? nameOf.get(r.actorId) ?? null : null, subjectUserId: null, subjectName: null, role: null, detail: typeof o.name === "string" ? `Document added: ${o.name}` : "Document added" };
+    }),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
+  return {
+    $schema: "aegis.secure-project.access-report.v1",
+    generatedAt: new Date().toISOString(),
+    chainSealed: true,
+    vault: { id: vault.id, name: vault.name, isSecure: vault.isSecure, matterId: vault.matterId, createdAt: new Date(vault.createdAt).toISOString() },
+    members,
+    documents: documents.map((d) => ({ id: d.id, name: d.name, uploadedAt: new Date(d.uploadedAt).toISOString() })),
+    accessHistory: history,
+  };
+}
+
 /** The members of a secure vault, resolved to User rows for display. Reads the
  *  project-role tuples directly (owner/member/reviewer). */
 export async function listVaultMembers(organizationId: string, vaultId: string): Promise<Array<{ userId: string; name: string | null; email: string | null; role: VaultRole }>> {
