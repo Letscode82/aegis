@@ -19,6 +19,7 @@ const emptyForm = () => ({ id: null, name: "", description: "", triggerKeywords:
 export function WorkflowBuilderShell() {
   const [workflows, setWorkflows] = useState([]);
   const [catalog, setCatalog] = useState([]);
+  const [templates, setTemplates] = useState([]);
   const [form, setForm] = useState(null); // null = nothing selected
   const [kw, setKw] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,16 +27,26 @@ export function WorkflowBuilderShell() {
 
   const load = useCallback(async () => {
     try {
-      const [w, c] = await Promise.all([
+      const [w, c, t] = await Promise.all([
         fetch("/api/one-legal/workflows").then((r) => r.json()),
         fetch("/api/one-legal/tools-catalog").then((r) => r.json()),
+        fetch("/api/one-legal/workflow-templates").then((r) => r.json()),
       ]);
       if (w.ok) setWorkflows(w.workflows);
       if (w.ok === false) setError(w.error);
       if (c.ok) setCatalog(c.tools);
+      if (t.ok) setTemplates(t.templates);
     } catch { setError("Could not load the Workflow Builder."); }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  // G2 — pre-fill the form from a built-in template (as a new, unsaved draft).
+  const startFromTemplate = (key) => {
+    const t = templates.find((x) => x.key === key);
+    if (!t) return;
+    setForm({ id: null, name: t.name, description: t.description, triggerKeywords: [...t.triggerKeywords], steps: t.steps.map((s) => ({ toolId: s.toolId, title: s.title, dependsOn: s.dependsOn ?? null })), isActive: true });
+    setError(null);
+  };
 
   const toolLabel = (id) => catalog.find((t) => t.id === id)?.label || id;
 
@@ -78,7 +89,13 @@ export function WorkflowBuilderShell() {
       <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: 18 }}>
         {/* Left — list */}
         <div style={{ borderRight: `1px solid ${C.br}`, paddingRight: 16 }}>
-          <button type="button" onClick={() => setForm(emptyForm())} style={{ ...btn(C.em, C.bg), width: "100%", marginBottom: 12 }}>+ New workflow</button>
+          <button type="button" onClick={() => setForm(emptyForm())} style={{ ...btn(C.em, C.bg), width: "100%", marginBottom: 8 }}>+ New workflow</button>
+          {templates.length > 0 && (
+            <select value="" onChange={(e) => { if (e.target.value) startFromTemplate(e.target.value); e.target.value = ""; }} style={{ ...inp, marginBottom: 12, fontFamily: M, fontSize: 11 }} title="Start from a ready-made recipe, then edit it">
+              <option value="">↳ Start from a template…</option>
+              {templates.map((t) => <option key={t.key} value={t.key}>{t.name} · {t.practiceArea}</option>)}
+            </select>
+          )}
           {workflows.length === 0 ? (
             <div style={{ fontSize: 12, color: C.t4, lineHeight: 1.5 }}>No workflows yet. Create one — e.g. "NDA fast path" that drafts → reviews → routes → signs.</div>
           ) : workflows.map((w) => (
