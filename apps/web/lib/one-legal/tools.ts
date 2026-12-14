@@ -1193,6 +1193,9 @@ export async function executeGovernedTool(
           label: result.resourceLabel,
           navigate: result.navigate,
         },
+        deliverable: result.deliverable
+          ? { documentId: result.deliverable.documentId ?? null, title: result.deliverable.title }
+          : null,
         matterId,
         workflow: input.workflow ?? null,
       });

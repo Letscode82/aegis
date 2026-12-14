@@ -956,6 +956,50 @@ function governedResourceHref(tr){
   catch{ return `/?view=${encodeURIComponent(tr.navigate)}${contractDeepLink?`&contract=${encodeURIComponent(contractDeepLink)}`:""}`; }
 }
 
+// The finished work product a governed ONE Legal workflow produced (e.g. a
+// trademark clearance memo), surfaced on the REQ so the deliverable is findable
+// from Intake — the request's durable home — long after the workflow window is
+// gone. View it inline or download it as Word.
+function GovernedDeliverable({deliverable}){
+  const[open,setOpen]=useState(false);
+  const[body,setBody]=useState(null);
+  const[loading,setLoading]=useState(false);
+  const fetchBody=async()=>{
+    if(body!=null||!deliverable?.documentId) return body||"";
+    const r=await fetch(`/api/one-legal/deliverable?documentId=${encodeURIComponent(deliverable.documentId)}`);
+    const d=await r.json().catch(()=>({}));
+    const md=d&&d.ok?(d.markdown||""):"";
+    setBody(md);
+    return md;
+  };
+  const toggle=async()=>{
+    if(open){setOpen(false);return;}
+    setLoading(true);
+    try{await fetchBody();setOpen(true);}catch{/* best-effort */}finally{setLoading(false);}
+  };
+  const download=async()=>{
+    try{
+      const content=await fetchBody();
+      const resp=await fetch("/api/one-legal/artifact-docx",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:deliverable.title,content})});
+      if(!resp.ok) return;
+      const blob=await resp.blob();const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;
+      a.download=`${(deliverable.title||"deliverable").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,60)||"deliverable"}.docx`;
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch{/* ignore */}
+  };
+  const btn={padding:"4px 10px",border:`1px solid ${C.br}`,borderRadius:4,background:"transparent",color:C.t2,fontSize:10,fontFamily:M,letterSpacing:.5,textTransform:"uppercase",cursor:"pointer"};
+  return <div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.em}`,marginBottom:10}}>
+    <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+      <span style={{fontSize:9,fontFamily:M,color:C.em,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600}}>📄 Deliverable</span>
+      <span style={{fontSize:11,color:C.t1,flex:1,minWidth:60,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{deliverable.title}</span>
+      {deliverable.documentId&&<button type="button" onClick={toggle} style={btn}>{loading?"…":open?"Hide":"View"}</button>}
+      {deliverable.documentId&&<button type="button" onClick={download} style={{...btn,color:C.em,borderColor:C.em}}>Download .docx</button>}
+    </div>
+    {open&&body!=null&&<div style={{marginTop:8,maxHeight:320,overflowY:"auto",background:C.bg,border:`1px solid ${C.br}`,borderRadius:4,padding:"10px 12px",fontSize:12,lineHeight:1.6,color:C.t1,whiteSpace:"pre-wrap",fontFamily:SR}}>{body}</div>}
+  </div>;
+}
+
 export function TicketDetailPanel({ticket,compact}){
   const[convExpanded,setConvExpanded]=useState(false);
   if(!ticket) return null;
@@ -991,14 +1035,14 @@ export function TicketDetailPanel({ticket,compact}){
           one accordion so the description leads (UX review U1). */}
       {(() => {
         const detail = <>
-          {gov
-            ? <div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.em}`,marginBottom:10}}>
+          {gov&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.em}`,marginBottom:10}}>
                 <div style={{fontSize:9,fontFamily:M,color:C.em,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>GOVERNED · ONE LEGAL</div>
                 <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Action:</span> {gov.toolId}</div>
                 <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Created:</span> {gov.resourceType}{gov.resourceLabel?` · ${gov.resourceLabel}`:""}</div>
                 <div style={{fontSize:10,color:C.t3,fontFamily:M,marginTop:3}}>Human-approved in ONE Legal · PENDING→APPROVED AgentDecision · chain-sealed audit</div>
-              </div>
-            : ticket.aiTriage&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.cy}`,marginBottom:10}}>
+              </div>}
+          {gov&&gov.deliverable&&<GovernedDeliverable deliverable={gov.deliverable}/>}
+          {!gov&&ticket.aiTriage&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.cy}`,marginBottom:10}}>
                 <div style={{fontSize:9,fontFamily:M,color:C.cy,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>TRIAGE · {ticket.aiTriage.source?.toUpperCase()}</div>
                 <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Category:</span> {ticket.aiTriage.category}</div>
                 <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Risk:</span> {ticket.aiTriage.riskFlag}</div>

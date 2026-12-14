@@ -45,6 +45,10 @@ export interface GovernedActionTicketInput {
   requestText: string;
   /** The resource the governed action produced / acted on. */
   resource: { type: string; id: string; label: string; navigate: string };
+  /** A finished work product the step produced (e.g. a clearance memo saved as
+   *  a Document). Recorded on the ticket so the deliverable is findable from the
+   *  Intake REQ after the workflow — the request's durable home. */
+  deliverable?: { documentId: string | null; title: string } | null;
   /** Typed matter link when the resource is (or hangs off) a matter. */
   matterId?: string | null;
   /**
@@ -142,6 +146,8 @@ export async function recordGovernedActionTicket(
           aiTriageJson: {
             ...prevTriage,
             lastStep: { toolId: input.tool.id, resourceType: input.resource.type, resourceId: input.resource.id, resourceLabel: input.resource.label },
+            // A later step produced the run's deliverable — surface it on the REQ.
+            ...(input.deliverable ? { deliverable: input.deliverable } : {}),
           } as never,
         },
       });
@@ -191,6 +197,7 @@ export async function recordGovernedActionTicket(
           resourceLabel: input.resource.label,
           navigate: input.resource.navigate,
           ...(runId ? { workflowRunId: runId } : {}),
+          ...(input.deliverable ? { deliverable: input.deliverable } : {}),
         } as never,
         workflowJson: (runId
           ? ladderFromPlan(input.workflow?.labels, input.workflow?.stepIndex ?? 0)
