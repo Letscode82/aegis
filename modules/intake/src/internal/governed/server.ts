@@ -81,6 +81,16 @@ const TOOL_TYPE_LABEL: Readonly<Record<string, string>> = Object.freeze({
 /** The live step-ladder for a workflow ticket, built from the plan's step
  *  titles: everything up to and including the just-completed step is done; the
  *  next step is active. Shown in the Cockpit via WorkflowSteps. */
+/**
+ * Governed-resource types whose OWNING module runs the authoritative approval
+ * ladder itself (contracts route for approval on a `Contract`-entity workflow
+ * with the real stages + AI risk review). For these we do NOT also start a
+ * parallel `intake_ticket` ladder — the Cockpit renders the resource's own
+ * ladder, so the Intake and module views show one state. Keep in sync with
+ * WorkflowLadderCard's `RESOURCE_LADDER_ENTITY` on the client.
+ */
+const RESOURCE_OWNS_MODULE_LADDER: ReadonlySet<string> = new Set(["Contract", "ContractReview"]);
+
 function ladderFromPlan(labels: string[] | undefined, stepIndex: number) {
   const steps = (Array.isArray(labels) ? labels : [])
     .filter((l) => typeof l === "string" && l.trim())
@@ -222,8 +232,16 @@ export async function recordGovernedActionTicket(
   // opening step (it does NOT run an agent inline), so we stay within the request
   // budget. Best-effort — a missing/unseeded library never blocks the governed
   // action, which already stands on its AgentDecision + chain-sealed audit.
+  //
+  // One workflow, one ladder: when the resource runs its OWN authoritative
+  // module ladder (contracts route for approval on entityType="Contract" with
+  // the real stages + AI risk review), we must NOT spin up a parallel skeleton
+  // on the intake ticket — that is exactly the "two different ladders for REQ-xxxx"
+  // the Cockpit vs Contracts views showed. The Cockpit renders the resource's
+  // ladder instead (see WorkflowLadderCard's resource-awareness).
   try {
-    const ladderKey = defaultLadderKeyForType(typeLabel);
+    const ownsModuleLadder = RESOURCE_OWNS_MODULE_LADDER.has(input.resource.type);
+    const ladderKey = ownsModuleLadder ? null : defaultLadderKeyForType(typeLabel);
     if (ladderKey) {
       const def = await prisma.workflowDefinition.findUnique({
         where: { organizationId_key: { organizationId, key: ladderKey } },
