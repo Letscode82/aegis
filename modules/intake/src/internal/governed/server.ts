@@ -45,6 +45,14 @@ export interface GovernedActionTicketInput {
   resource: { type: string; id: string; label: string; navigate: string };
   /** Typed matter link when the resource is (or hangs off) a matter. */
   matterId?: string | null;
+  /**
+   * When this action is one step of a multi-step ONE Legal workflow, the run is
+   * consolidated into ONE tracking ticket (not one REQ per step). `runId` is
+   * stable for the whole run; `labels` are the full plan's step titles; `stepIndex`
+   * is the 0-based index of the step that just completed. The first step mints the
+   * ticket (storing `runId`); later steps advance its ladder in place.
+   */
+  workflow?: { runId: string; stepIndex: number; labels: string[] } | null;
 }
 
 export interface GovernedActionTicketResult {
@@ -61,7 +69,26 @@ const TOOL_TYPE_LABEL: Readonly<Record<string, string>> = Object.freeze({
   "matter.legalhold.notice": "Hold Notice — issued via ONE Legal",
   "matter.review.start": "Document Review — started via ONE Legal",
   "spend.invoice.review": "Invoice Review — run via ONE Legal",
+  "matter.investigation.start": "Investigation — opened via ONE Legal",
+  "privacy.incident.create": "Privacy/Cyber Incident — opened via ONE Legal",
+  "privacy.dpia.create": "DPIA — opened via ONE Legal",
+  "privacy.ropa.create": "ROPA entry — registered via ONE Legal",
+  "risk.sanctions.screen": "Sanctions Screen — run via ONE Legal",
 });
+
+/** The live step-ladder for a workflow ticket, built from the plan's step
+ *  titles: everything up to and including the just-completed step is done; the
+ *  next step is active. Shown in the Cockpit via WorkflowSteps. */
+function ladderFromPlan(labels: string[] | undefined, stepIndex: number) {
+  const steps = (Array.isArray(labels) ? labels : [])
+    .filter((l) => typeof l === "string" && l.trim())
+    .map((label, i) => ({
+      label: String(label).slice(0, 120),
+      done: i <= stepIndex,
+      ...(i === stepIndex + 1 ? { active: true } : {}),
+    }));
+  return steps.length ? steps : [{ label: "Working", active: true }];
+}
 
 /**
  * Back-fill the tracking intake ticket for a governed ONE Legal action.
@@ -82,6 +109,43 @@ export async function recordGovernedActionTicket(
   const desc = input.requestText.replace(/\s+/g, " ").trim().slice(0, 2000);
   const typeLabel =
     TOOL_TYPE_LABEL[input.tool.id] || `${input.tool.label} — via ONE Legal`;
+  const runId = input.workflow?.runId || null;
+
+  // Multi-step workflow → ONE ticket per run. If an earlier step already minted
+  // the ticket for this run, advance its ladder in place (and link the matter the
+  // moment a step creates one, e.g. breach: incident → matter) instead of minting
+  // a new REQ for every step.
+  if (runId) {
+    const existing = await prisma.intakeTicket.findFirst({
+      where: { organizationId, aiTriageJson: { path: ["workflowRunId"], equals: runId } },
+      select: { id: true, matterId: true, aiTriageJson: true },
+    });
+    if (existing) {
+      const prevTriage = (existing.aiTriageJson as Record<string, unknown>) || {};
+      await prisma.intakeTicket.update({
+        where: { id: existing.id },
+        data: {
+          workflowJson: ladderFromPlan(input.workflow?.labels, input.workflow?.stepIndex ?? 0) as never,
+          ...(input.matterId && !existing.matterId ? { matterId: input.matterId } : {}),
+          aiTriageJson: {
+            ...prevTriage,
+            lastStep: { toolId: input.tool.id, resourceType: input.resource.type, resourceId: input.resource.id, resourceLabel: input.resource.label },
+          } as never,
+        },
+      });
+      await logAudit({
+        organizationId,
+        actorId: actor.id,
+        actorType: "USER",
+        action: "intake.ticket.workflow_advanced",
+        resourceType: "IntakeTicket",
+        resourceId: existing.id,
+        afterJson: { toolId: input.tool.id, stepIndex: input.workflow?.stepIndex ?? 0, resourceId: input.resource.id },
+        metadata: { source: "one-legal", governed: true, workflowRunId: runId },
+      });
+      return { ticketId: existing.id };
+    }
+  }
 
   // Reserve the REQ number and insert the ticket in one advisory-locked
   // transaction so concurrent governed actions can't mint the same id.
@@ -114,13 +178,16 @@ export async function recordGovernedActionTicket(
           resourceId: input.resource.id,
           resourceLabel: input.resource.label,
           navigate: input.resource.navigate,
+          ...(runId ? { workflowRunId: runId } : {}),
         } as never,
-        workflowJson: [
-          { label: "Requested (ONE Legal)", done: true },
-          { label: `Approved — ${input.tool.label}`, done: true },
-          { label: `Created ${input.resource.label}`, done: true },
-          { label: "Working", active: true },
-        ] as never,
+        workflowJson: (runId
+          ? ladderFromPlan(input.workflow?.labels, input.workflow?.stepIndex ?? 0)
+          : [
+              { label: "Requested (ONE Legal)", done: true },
+              { label: `Approved — ${input.tool.label}`, done: true },
+              { label: `Created ${input.resource.label}`, done: true },
+              { label: "Working", active: true },
+            ]) as never,
       },
     });
     return id;

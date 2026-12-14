@@ -1655,8 +1655,16 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     patchTaskStep(turnId, task.id, "classify", "done", `→ ${task.tool.label}`);
     patchTaskStep(turnId, task.id, "route", "done");
     patchTaskStep(turnId, task.id, "file", "active");
+    // Multi-step workflow → consolidate into ONE tracked ticket whose ladder is
+    // the plan's steps (not one REQ per step). Pass the run id + this step's index
+    // + the plan labels so the server advances the single ticket in place.
+    const turn = turnsRef.current.find((t) => t.id === turnId);
+    const steps = turn && turn.kind === "compound" ? (turn.tasks || []) : [];
+    const workflow = turn && turn.workflowRunId && steps.length > 1
+      ? { runId: turn.workflowRunId, stepIndex: Math.max(0, steps.findIndex((tk) => tk.id === task.id)), labels: steps.map((tk) => tk.title || "") }
+      : null;
     try {
-      const r = await fetch("/api/one-legal/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ toolId: task.tool.id, text: task.request, targetId: targetId || null }) });
+      const r = await fetch("/api/one-legal/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ toolId: task.tool.id, text: task.request, targetId: targetId || null, workflow }) });
       const d = await r.json();
       if (!r.ok || !d.ok) { patchTaskStep(turnId, task.id, "file", "error"); patchTask(turnId, task.id, { error: d.error || "Action failed", state: "done" }); return; }
       patchTaskStep(turnId, task.id, "file", "done", `→ ${d.resourceLabel}`);
@@ -2131,7 +2139,10 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     if (!shouldCompound) { fileRequest(text); return; }
     const id = ++TURN_SEQ;
     const taskObjs = tasks.slice(0, 5).map((tk, i) => ({ id: `${id}-${i}`, title: tk.title || `Task ${i + 1}`, request: tk.request || text, tool: tk.tool || null, dependsOn: typeof tk.dependsOn === "number" ? tk.dependsOn : null, steps: baseSteps(), result: null, toolResult: null, error: null, state: "pending" }));
-    setTurns((ts) => [...ts, { id, kind: "compound", request: text, tasks: taskObjs, planLabel }]);
+    // A stable id for the whole workflow run, so every approved step consolidates
+    // into ONE tracked intake ticket whose ladder is this plan.
+    const workflowRunId = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : `wf-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setTurns((ts) => [...ts, { id, kind: "compound", request: text, tasks: taskObjs, planLabel, workflowRunId }]);
     runCompound(id, taskObjs);
   }, [fileRequest, runCompound, planViaRun]);
 

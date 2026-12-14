@@ -31,10 +31,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!user) return res.status(401).json({ ok: false, error: "Not authenticated" });
 
   try {
-    const body = (req.body || {}) as { toolId?: string; text?: string; targetId?: string };
+    const body = (req.body || {}) as { toolId?: string; text?: string; targetId?: string; workflow?: { runId?: string; stepIndex?: number; labels?: string[] } | null };
     const toolId = String(body.toolId || "");
     const text = String(body.text || "").trim();
     const targetId = body.targetId ? String(body.targetId) : undefined;
+    // Multi-step workflow run → consolidate into ONE tracking ticket (sanitised).
+    const wf = body.workflow && typeof body.workflow.runId === "string" && body.workflow.runId
+      ? {
+          runId: String(body.workflow.runId).slice(0, 80),
+          stepIndex: Math.max(0, Math.min(Number(body.workflow.stepIndex) || 0, 50)),
+          labels: Array.isArray(body.workflow.labels) ? body.workflow.labels.slice(0, 12).map((l) => String(l).slice(0, 120)) : [],
+        }
+      : null;
     const tool = getTool(toolId);
     if (!tool) return res.status(400).json({ ok: false, error: `Unknown tool: ${toolId}` });
     if (text.length < 3) return res.status(400).json({ ok: false, error: "Missing request text." });
@@ -43,7 +51,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // The universal governed path: PENDING decision → permission gate → run →
     // APPROVED + chain-sealed audit. Args are re-derived server-side inside the
     // gate, so the client cannot smuggle its own.
-    const result = await executeGovernedTool(tool, { text, targetId, user }, { route: "one-legal.act" });
+    const result = await executeGovernedTool(tool, { text, targetId, user, workflow: wf }, { route: "one-legal.act" });
 
     return res.status(200).json({
       ok: true,
