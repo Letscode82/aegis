@@ -11,7 +11,7 @@
  * the shared @aegis/email mailer. Per-org failures are isolated — one org
  * throwing never aborts the batch.
  */
-import { prisma, logAudit } from "@aegis/db";
+import { prisma, logAudit, resolveAppBaseUrl } from "@aegis/db";
 import { sendEmail, renderBasicEmail } from "@aegis/email";
 import { ensureRenewalNoticeObligations } from "./renewals";
 import { evaluateObligationBreaches, remindUpcomingObligations, type ObligationReminderResult } from "./obligation-jobs";
@@ -171,7 +171,7 @@ function digestParagraphs(digest: ContractDigest): string[] {
 export async function runContractDigestForOrg(organizationId: string): Promise<OrgDigestResult> {
   const digest = await getContractDigest(organizationId);
   const recipients = await resolveDigestRecipients(organizationId);
-  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
+  const base = resolveAppBaseUrl();
 
   let delivered = false;
   let reason: string | null = null;

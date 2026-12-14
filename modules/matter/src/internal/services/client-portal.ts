@@ -15,7 +15,7 @@
  * internal, gated at the route and attributed to the issuing MatterActor.
  */
 import { randomBytes } from "node:crypto";
-import { prisma, logAudit, sha256Hex } from "@aegis/db";
+import { prisma, logAudit, sha256Hex, resolveAppBaseUrl } from "@aegis/db";
 import type { MatterActor } from "../types";
 
 const DEFAULT_EXPIRY_DAYS = 30;
@@ -28,11 +28,9 @@ function generateRawToken(): string {
 function hashToken(raw: string): string {
   return sha256Hex(raw);
 }
-/** Build the portal URL. Relative when no base is configured (an email needs
- *  an absolute URL — set APP_BASE_URL / NEXT_PUBLIC_APP_URL). */
+/** Absolute client-portal URL (always resolves to a real host). */
 function portalUrl(rawToken: string): string {
-  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
-  return `${base}/client-portal/${rawToken}`;
+  return `${resolveAppBaseUrl()}/client-portal/${rawToken}`;
 }
 
 export class ClientPortalPersonNotFoundError extends Error {

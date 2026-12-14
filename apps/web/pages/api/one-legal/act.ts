@@ -66,6 +66,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       resourceLabel: result.resourceLabel,
       label: result.label,
       navigate: result.navigate,
+      detail: result.detail ?? null,
+      navParams: result.navParams ?? null,
       argsSummary: result.argsSummary,
       requestNumber: result.requestNumber,
     });

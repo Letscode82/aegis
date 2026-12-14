@@ -13,7 +13,7 @@
  * no-op when no mail provider is configured, and the link is always returned
  * for manual sharing.
  */
-import { prisma, logAudit } from "@aegis/db";
+import { prisma, logAudit, resolveAppBaseUrl } from "@aegis/db";
 import type { SignatureParty } from "@aegis/db";
 import { hashToken, generateRawToken } from "./review-token";
 import { recordSignature } from "./signatures";
@@ -23,11 +23,11 @@ import { sendContractSignatureInvite } from "./notify";
 type Actor = { id: string | null; type?: "USER" | "AGENT" | "SYSTEM" };
 const DEFAULT_EXPIRY_DAYS = 14;
 
-/** Absolute signing URL. Relative when no base is configured (email links
- *  need an absolute URL — set APP_BASE_URL / NEXT_PUBLIC_APP_URL in prod). */
+/** Absolute signing URL. Always resolves to a real host (APP_BASE_URL →
+ *  NEXT_PUBLIC_APP_URL → Vercel domain → production fallback) so the e-sign
+ *  invite never emits a host-less `http:///sign/<token>`. */
 export function signUrl(rawToken: string): string {
-  const base = (process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
-  return `${base}/sign/${rawToken}`;
+  return `${resolveAppBaseUrl()}/sign/${rawToken}`;
 }
 
 export interface SignatureRequestInput {

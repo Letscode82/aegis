@@ -943,8 +943,17 @@ function TicketDescription({ticket}){
 function governedResourceHref(tr){
   if(!tr||!tr.navigate) return null;
   if(tr.resourceType==="Matter"&&tr.resourceId) return `/matter/${tr.resourceId}`;
-  try{ const u=new URL(window.location.href); u.searchParams.set("view",tr.navigate); return u.pathname+u.search; }
-  catch{ return `/?view=${encodeURIComponent(tr.navigate)}`; }
+  // Contracts deep-link to the specific contract (the repo reads ?contract=<id>
+  // on mount), so the Cockpit pill lands on the graded-review panel, not the
+  // contracts list.
+  const contractDeepLink=(tr.resourceType==="Contract"||tr.resourceType==="ContractReview")&&tr.resourceId?tr.resourceId:null;
+  try{
+    const u=new URL(window.location.href);
+    u.searchParams.set("view",tr.navigate);
+    if(contractDeepLink) u.searchParams.set("contract",contractDeepLink); else u.searchParams.delete("contract");
+    return u.pathname+u.search;
+  }
+  catch{ return `/?view=${encodeURIComponent(tr.navigate)}${contractDeepLink?`&contract=${encodeURIComponent(contractDeepLink)}`:""}`; }
 }
 
 export function TicketDetailPanel({ticket,compact}){
