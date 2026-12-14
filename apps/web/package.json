@@ -21,6 +21,7 @@
     "@aegis/contracts": "workspace:*",
     "@aegis/auth": "workspace:*",
     "@aegis/connectors": "workspace:*",
+    "@aegis/authz-graph": "workspace:*",
     "@aegis/db": "workspace:*",
     "@aegis/documents": "workspace:*",
     "@aegis/intake": "workspace:*",

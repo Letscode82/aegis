@@ -16,6 +16,7 @@ import { ensureServerClaudeTransport } from "@aegis/ai/server";
 import { semanticSearch } from "@aegis/search";
 import { prisma } from "@aegis/db";
 import { recordSpan } from "@aegis/observability";
+import { canAccessVault, accessibleVaultDocIds } from "../../../../lib/secure-vault";
 
 const MAX_SOURCES = 6;
 
@@ -44,20 +45,31 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const question = String((req.body || {}).text || "").trim();
     if (question.length < 3) return res.status(400).json({ ok: false, error: "Ask a question in a few words." });
 
-    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true } });
+    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true, isSecure: true } });
     if (!vault) return res.status(404).json({ ok: false, error: "Vault not found." });
+
+    // Secure room: enter only if the permission graph grants access.
+    if (vault.isSecure && !(await canAccessVault(user.organizationId, user.id, vaultId))) {
+      return res.status(403).json({ ok: false, error: "You don't have access to this secure data room." });
+    }
 
     const docs = await prisma.document.findMany({
       where: { organizationId: user.organizationId, ownerType: "VAULT", ownerId: vaultId },
       select: { id: true, name: true, ownerType: true, ownerId: true },
     });
     if (docs.length === 0) return res.status(200).json({ ok: true, answer: "This vault has no documents yet — add some to ask questions across them.", grounded: false, sources: [] });
-    const docIds = docs.map((d) => d.id);
+    let docIds = docs.map((d) => d.id);
+    // Security trim: in a secure room, retrieval is restricted to the documents
+    // THIS user is authorized to see (pre-retrieval ACL filter, SP1b).
+    if (vault.isSecure) {
+      docIds = await accessibleVaultDocIds(user.organizationId, user.id, docIds);
+      if (docIds.length === 0) return res.status(200).json({ ok: true, answer: "You don't have access to any documents in this room yet, so there's nothing to search.", grounded: false, sources: [] });
+    }
     const docMap = new Map(docs.map((d) => [d.id, d]));
 
     let hits: Array<{ ownerType: string; ownerId: string; documentId: string | null; content: string; score: number; source: string }> = [];
     try {
-      hits = await semanticSearch({ organizationId: user.organizationId, query: question, ownerIds: docIds, limit: MAX_SOURCES * 2 });
+      hits = await semanticSearch({ organizationId: user.organizationId, query: question, ownerIds: docIds, allowedDocumentIds: vault.isSecure ? docIds : undefined, limit: MAX_SOURCES * 2 });
     } catch {
       hits = [];
     }
