@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { C, F, M, SR, ThinkingOrb, useTheme, useToast } from "@aegis/ui";
 import { friendlyAIError } from "@aegis/ai";
-import { SKILLS, SKILL_CATEGORIES, resolveSkillTarget } from "../lib/one-legal/skills";
 import { wantsQuickDraft, contractCreationType, looksLikeReviewCommand } from "../lib/one-legal/creation-routing";
 import { buildRedline, applyRedline, countChanges } from "../lib/one-legal/redline";
 import { describeIntent } from "../lib/one-legal/intent";
@@ -1273,156 +1272,6 @@ function RailSection({ title, children }) {
   );
 }
 
-// Compact, searchable, collapsible Skills palette (Cowork-style). Replaces the
-// single endless scroll: categories collapse by default, a search box filters
-// across the whole catalog, and the category holding the active skill opens
-// automatically. One row per skill, keyboard-free, with the matching skill
-// highlighted the same way as before.
-function SkillRow({ skill, active, onRunSkill }) {
-  return (
-    <button
-      type="button"
-      onClick={onRunSkill ? () => onRunSkill(skill) : undefined}
-      title={skill.desc}
-      style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, padding: "5px 6px", marginBottom: 1, background: active ? C.emG : "transparent", border: "1px solid transparent", borderRadius: 8, cursor: onRunSkill ? "pointer" : "default", fontSize: 12, color: active ? C.t1 : C.t2, fontWeight: active ? 600 : 400, fontFamily: F }}
-    >
-      <span style={{ fontSize: 12, color: active ? C.em : C.tl, flexShrink: 0, width: 14, textAlign: "center" }} aria-hidden="true">{skill.icon}</span>
-      <span style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{skill.label}</span>
-    </button>
-  );
-}
-
-function SkillsRail({ lastCat, onRunSkill }) {
-  const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState({});
-  const q = query.trim().toLowerCase();
-  const isActive = useCallback((s) => !!lastCat && s.cats.includes(lastCat), [lastCat]);
-
-  // The category that currently holds the active (most-recently-routed) skill —
-  // opened automatically so the highlighted skill is visible without hunting.
-  const activeCat = (() => {
-    if (!lastCat) return null;
-    const hit = SKILLS.find((s) => s.cats.includes(lastCat));
-    return hit ? hit.category : null;
-  })();
-
-  const toggle = (cat) => setExpanded((e) => ({ ...e, [cat]: !(cat in e ? e[cat] : cat === activeCat) }));
-  const isOpen = (cat) => (cat in expanded ? expanded[cat] : cat === activeCat);
-
-  // Search mode — flat, filtered results across the whole catalog.
-  if (q) {
-    const hits = SKILLS.filter((s) => s.label.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q) || s.category.toLowerCase().includes(q));
-    return (
-      <RailSection title="Skills">
-        <SkillSearchBox value={query} onChange={setQuery} />
-        {hits.length === 0 ? (
-          <div style={{ fontSize: 11.5, color: C.t4, padding: "6px 2px" }}>No skills match “{query}”.</div>
-        ) : (
-          <div style={{ marginTop: 4 }}>
-            {hits.map((s) => <SkillRow key={s.id} skill={s} active={isActive(s)} onRunSkill={onRunSkill} />)}
-          </div>
-        )}
-      </RailSection>
-    );
-  }
-
-  return (
-    <RailSection title="Skills">
-      <SkillSearchBox value={query} onChange={setQuery} />
-      <div style={{ marginTop: 4 }}>
-        {SKILL_CATEGORIES.map((cat) => {
-          const items = SKILLS.filter((s) => s.category === cat);
-          if (items.length === 0) return null;
-          const open = isOpen(cat);
-          const hasActive = items.some(isActive);
-          return (
-            <div key={cat} style={{ marginBottom: 2 }}>
-              <button
-                type="button"
-                onClick={() => toggle(cat)}
-                aria-expanded={open}
-                style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 6, padding: "5px 2px", background: "transparent", border: "none", cursor: "pointer", color: hasActive ? C.em : C.t4 }}
-              >
-                <span style={{ fontSize: 9, width: 10, flexShrink: 0, transition: "transform .12s", transform: open ? "rotate(90deg)" : "none" }} aria-hidden="true">▸</span>
-                <span style={{ fontSize: 8.5, fontFamily: M, letterSpacing: 0.6, textTransform: "uppercase", flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cat}</span>
-                <span style={{ fontSize: 8.5, fontFamily: M, color: C.t4 }}>{items.length}</span>
-              </button>
-              {open && (
-                <div style={{ paddingLeft: 4, marginBottom: 4 }}>
-                  {items.map((s) => <SkillRow key={s.id} skill={s} active={isActive(s)} onRunSkill={onRunSkill} />)}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </RailSection>
-  );
-}
-
-function SkillSearchBox({ value, onChange }) {
-  return (
-    <div style={{ position: "relative", marginBottom: 2 }}>
-      <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", fontSize: 11, color: C.t4, pointerEvents: "none" }} aria-hidden="true">🔎</span>
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Search skills…"
-        aria-label="Search skills"
-        style={{ width: "100%", boxSizing: "border-box", background: C.cd, border: `1px solid ${C.br}`, borderRadius: 8, color: C.t1, fontFamily: F, fontSize: 12, padding: "6px 26px 6px 26px", outline: "none" }}
-      />
-      {value && (
-        <button type="button" onClick={() => onChange("")} aria-label="Clear search" style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", background: "transparent", border: "none", color: C.t4, cursor: "pointer", fontSize: 13, lineHeight: 1, padding: 2 }}>×</button>
-      )}
-    </div>
-  );
-}
-
-// OL-7: the full-catalogue skills browser as a searchable modal (the
-// Harvey/Legora/Claude pattern) — one entry point on the landing instead of a
-// wall of chips. Reuses SkillSearchBox + SkillRow + the SKILL_CATEGORIES
-// grouping the rail already uses, so there's one source of truth for the list.
-function SkillsDrawer({ onRunSkill, onClose }) {
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  const q = query.trim().toLowerCase();
-  const run = (s) => { if (onRunSkill) onRunSkill(s); onClose(); };
-  const hits = q ? SKILLS.filter((s) => s.label.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q) || s.category.toLowerCase().includes(q)) : null;
-  return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 400, background: "rgba(16,24,40,.35)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "8vh 20px" }}>
-      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="All skills" style={{ width: "100%", maxWidth: 560, maxHeight: "80vh", display: "flex", flexDirection: "column", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 14, boxShadow: "0 12px 48px rgba(16,24,40,.22)", overflow: "hidden" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: `1px solid ${C.br}` }}>
-          <span style={{ fontFamily: SR, fontSize: 16, flex: 1 }}>All skills</span>
-          <span style={{ fontSize: 10, fontFamily: M, color: C.t4 }}>{SKILLS.length}</span>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ background: "transparent", border: `1px solid ${C.br}`, color: C.t2, borderRadius: 6, padding: "4px 9px", fontFamily: M, fontSize: 10, cursor: "pointer" }}>Esc</button>
-        </div>
-        <div style={{ padding: "12px 16px 4px" }}><SkillSearchBox value={query} onChange={setQuery} /></div>
-        <div style={{ flex: 1, overflowY: "auto", padding: "4px 16px 16px" }}>
-          {hits ? (
-            hits.length === 0 ? <div style={{ fontSize: 12.5, color: C.t4, padding: "10px 2px" }}>No skills match &ldquo;{query}&rdquo;.</div>
-            : hits.map((s) => <SkillRow key={s.id} skill={s} onRunSkill={run} />)
-          ) : (
-            SKILL_CATEGORIES.map((cat) => {
-              const items = SKILLS.filter((s) => s.category === cat);
-              if (!items.length) return null;
-              return (
-                <div key={cat} style={{ marginBottom: 10 }}>
-                  <div style={{ fontSize: 8.5, fontFamily: M, letterSpacing: 0.6, textTransform: "uppercase", color: C.t4, margin: "6px 2px 4px" }}>{cat}</div>
-                  {items.map((s) => <SkillRow key={s.id} skill={s} onRunSkill={run} />)}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // OL-6 — confirmation card for a governance ladder started from the console.
 // The ladder is now a tracked governed WorkflowInstance; AGENT steps queue a
 // PENDING task for a human and never auto-advance.
@@ -1514,9 +1363,9 @@ function RunGroupRow({ group, onNavigate, onReopenRun }) {
   );
 }
 
-// Cowork-style right rail (à la Claude): Progress / Working folder / Context /
-// Skills, all derived from the live turns — no separate state.
-function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, onReopen, onReopenRun, historyScope, onHistoryScope }) {
+// Cowork-style right rail (à la Claude): Progress / Working folder / Recent /
+// Context, all derived from the live turns — no separate state.
+function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onReopen, onReopenRun, historyScope, onHistoryScope }) {
   const last = turns[turns.length - 1] || null;
   const progress = (() => {
     if (!last) return [];
@@ -1577,10 +1426,10 @@ function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, o
     }
   }
 
-  let lastCat = null, lastRule = null;
-  for (let i = turns.length - 1; i >= 0 && !lastCat; i--) {
+  let lastRule = null;
+  for (let i = turns.length - 1; i >= 0 && !lastRule; i--) {
     const rs = resultsOf(turns[i]);
-    if (rs.length) { const r = rs[rs.length - 1]; lastCat = r.classification?.category || null; lastRule = r.classification?.routingRule || null; }
+    if (rs.length) { const r = rs[rs.length - 1]; lastRule = r.classification?.routingRule || null; }
   }
 
   const dot = (state) => state === "done" ? <span style={{ color: C.gn }}>✓</span>
@@ -1662,8 +1511,6 @@ function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, o
           </div>
         ))}
       </RailSection>
-
-      <SkillsRail lastCat={lastCat} onRunSkill={onRunSkill} />
     </div>
   );
 }
@@ -1750,8 +1597,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // upload-in-flight flag.
   const [stagedDoc, setStagedDoc] = useState(null);
   const [staging, setStaging] = useState(false);
-  // OL-7: the full-catalogue skills browser (modal) open state.
-  const [skillsOpen, setSkillsOpen] = useState(false);
   const scrollRef = useRef(null);
   const startedRef = useRef(false);
   const inputRef = useRef(null);
@@ -1760,11 +1605,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // G1-2 — trigger keywords of active authored workflows, so a request that
   // matches a user-built workflow is routed to the governed planner (/run).
   const authoredKwRef = useRef([]);
-  // E1 / SK-5 — the skill a `prefill` click armed the composer with, so
-  // submitting the completed prompt dispatches to the skill's own surface
-  // (draft canvas / governed playbook incl. its pinned reviewSkillId / router)
-  // instead of being re-classified by intake triage.
-  const pendingSkillRef = useRef(null);
   // When the user issues a bare review command with no document in play
   // ("review a third-party MSA"), we ask for the contract text and arm this;
   // the next substantial paste is treated as the contract to grade.
@@ -2519,7 +2359,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
       const docName = staged ? staged.fileName : activeDoc?.name || "the document";
       if (t.length < 3) {
         setStagedDoc(null);
-        pendingSkillRef.current = null;
         runSkillReview(`Review this document (${docName}) against the right legal playbook.`, { documentId: doc.documentId });
         return;
       }
@@ -2529,7 +2368,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
       if (looksLikeReviewCommand(t)) {
         setStagedDoc(null);
         setInput("");
-        pendingSkillRef.current = null;
         runSkillReview(t, { documentId: doc.documentId });
         return;
       }
@@ -2537,7 +2375,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         // A question about a freshly staged doc → read it and answer that.
         setStagedDoc(null);
         setInput("");
-        pendingSkillRef.current = null;
         analyzeStaged(staged, t);
         return;
       }
@@ -2545,58 +2382,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
       // startTurn below, which grounds the answer on the active document.
     }
     if (t.length < 3) return;
-    const sk = pendingSkillRef.current;
-    if (sk) {
-      const prefix = String(sk.prompt || "").replace(/[\s:]+$/, "").trim();
-      if (prefix && t.toLowerCase().startsWith(prefix.toLowerCase())) {
-        pendingSkillRef.current = null;
-        setInput("");
-        const target = resolveSkillTarget(sk);
-        if (target === "draft") { startArtifact(t); return; }
-        if (target === "research") { startResearch(t); return; }
-        if (target === "review") {
-          const body = t.slice(prefix.length).replace(/^[:\s]+/, "").trim();
-          runSkillReview(prefix || t, { skillId: sk.reviewSkillId, documents: body ? [{ name: "Pasted text", text: body }] : undefined });
-          return;
-        }
-        startTurn(t); // "route"
-        return;
-      }
-      pendingSkillRef.current = null; // user replaced the prompt — treat as typed input
-    }
     startTurn(t);
-  }, [input, stagedDoc, activeDoc, analyzeStaged, startArtifact, startResearch, runSkillReview, startTurn]);
-
-  // OL-6 — start a governance ladder (a GOVERNANCE_LIBRARY skill) from the
-  // console. POSTs to the governed /run-ladder route, which begins a tracked
-  // WorkflowInstance; AGENT steps queue a PENDING task and never auto-advance.
-  const runLadder = useCallback(async (skill) => {
-    if (!skill?.ladderKey) return;
-    const id = ++TURN_SEQ;
-    setTurns((ts) => [...ts, { id, kind: "ladder", request: skill.prompt || `Start the ${skill.label} ladder.`, ladderLoading: true, label: skill.label, instance: null, error: null }]);
-    try {
-      const resp = await fetch("/api/one-legal/run-ladder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ladderKey: skill.ladderKey }) });
-      const d = await resp.json().catch(() => ({}));
-      if (d && d.ok && d.instance) patchTurn(id, { ladderLoading: false, instance: d.instance });
-      else patchTurn(id, { ladderLoading: false, error: (d && d.error) || "Could not start the ladder." });
-    } catch (e) {
-      patchTurn(id, { ladderLoading: false, error: friendlyAIError(e) });
-    }
-  }, [patchTurn]);
-
-  // E1 — run a reusable skill (playbook). "prefill" arms the composer with the
-  // prompt for the user to complete, then dispatches to the skill's own surface
-  // on submit (see submitComposer); "research" / "route" dispatch immediately.
-  // OL-6: a "ladder"-kind skill starts a governed workflow instead.
-  const runSkill = useCallback((skill) => {
-    if (!skill) return;
-    if (skill.kind === "ladder") { runLadder(skill); return; }
-    const p = skill.prompt || "";
-    if (skill.action === "prefill") { pendingSkillRef.current = skill; setInput(p); setTimeout(() => inputRef.current?.focus(), 0); return; }
-    pendingSkillRef.current = null;
-    if (skill.action === "research") { startResearch(p); return; }
-    startTurn(p); // "route" — intent router (ask / file / tool / compound)
-  }, [startResearch, startTurn, runLadder]);
+  }, [input, stagedDoc, activeDoc, analyzeStaged, runSkillReview, startTurn]);
 
   // Start a fresh conversation (Claude / Cowork "New chat"): clear the thread,
   // the composer, and any staged document, returning to the landing without
@@ -2605,7 +2392,6 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     setTurns([]);
     setInput("");
     setStagedDoc(null);
-    pendingSkillRef.current = null;
     activeDocRef.current = null;
     setActiveDoc(null);
     setTimeout(() => inputRef.current?.focus(), 0);
@@ -2857,7 +2643,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         <input
           ref={inputRef}
           value={input}
-          onChange={(e) => { const v = e.target.value; if (pendingSkillRef.current && !v.startsWith(pendingSkillRef.current.prompt)) pendingSkillRef.current = null; setInput(v); }}
+          onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && canSubmit) submitComposer(input); }}
           placeholder={hasStagedDoc ? "Ask about this document, or hit Route to review it against the playbook…" : activeDoc ? `Ask about ${activeDoc.name}, review it, or file a request…` : turns.length === 0 ? "Describe a request, ask a question, or attach a document…" : "Ask, file a request, or attach a document…"}
           aria-label="Ask OneLegal or file a legal request"
@@ -2958,8 +2744,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
                 </div>
               );
             })()}
-            {/* OL-7: a few suggestions, not the whole catalogue (Harvey/Legora/
-                Claude pattern). The full list lives behind "Browse all skills". */}
+            {/* A few starting points — the single front door is the command
+                bar above; describe a request and ONE Legal plans and routes it. */}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 18, justifyContent: "center" }}>
               {EXAMPLES.slice(0, 4).map((ex) => (
                 <button key={ex.text} type="button" onClick={() => startTurn(ex.text)} style={exampleChip}>
@@ -2967,14 +2753,9 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
                 </button>
               ))}
             </div>
-            {/* One entry to the full catalogue + a single-model one-liner (the
-                "skill vs deep review" distinction is retired). */}
-            <div style={{ marginTop: 16, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-              <button type="button" onClick={() => setSkillsOpen(true)} style={{ ...chipBtn, display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <span aria-hidden="true" style={{ color: C.em }}>⚡</span>Browse all skills<span aria-hidden="true" style={{ color: C.t4 }}>&nbsp;· {SKILLS.length}</span>
-              </button>
-              <div style={{ fontSize: 11, color: C.t4, lineHeight: 1.5, maxWidth: 460 }}>
-                Attach a document or describe a task — Run picks the right playbook and reviews it against your standards. Skills are shortcuts to the same thing.
+            <div style={{ marginTop: 16, display: "flex", justifyContent: "center" }}>
+              <div style={{ fontSize: 11, color: C.t4, lineHeight: 1.5, maxWidth: 460, textAlign: "center" }}>
+                Attach a document or describe a task — Run picks the right playbook and reviews it against your standards.
               </div>
             </div>
           </div>
@@ -3048,9 +2829,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         </>
       )}
         </div>
-        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onRunSkill={runSkill} onReopen={reopenTask} onReopenRun={planAndRun} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
+        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onReopen={reopenTask} onReopenRun={planAndRun} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
       </div>
-      {skillsOpen && <SkillsDrawer onRunSkill={runSkill} onClose={() => setSkillsOpen(false)} />}
     </div>
   );
 }
