@@ -37,6 +37,7 @@ import { assertAndAudit } from "../../../lib/authz";
 import { planTasks } from "../../../lib/one-legal/plan-tasks";
 import { getTool, executeGovernedTool, toolProposalFor, proposalForTool, type ToolProposal } from "../../../lib/one-legal/tools";
 import { detectSpineRecipe } from "../../../lib/one-legal/spine";
+import { detectAuthoredWorkflow } from "../../../lib/custom-workflows";
 
 type ExecItem = { toolId?: string; text?: string; targetId?: string };
 
@@ -125,6 +126,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (tool) send({ type: "needs_approval", index: i, tool });
       });
       send({ type: "complete", planned: spine.length });
+      return res.end();
+    }
+
+    // G1-2 — a user-authored workflow (built in-app) runs through the same
+    // governed graph. Consulted after the code recipes, before the AI planner.
+    const authored = await detectAuthoredWorkflow(user.organizationId, text);
+    if (authored) {
+      send({ type: "plan", count: authored.steps.length, spine: true, label: authored.label });
+      authored.steps.forEach((step, i) => {
+        const tool = proposalForTool(step.toolId, step.request);
+        send({ type: "task", index: i, title: step.title, request: step.request, tool, dependsOn: step.dependsOn });
+        if (tool) send({ type: "needs_approval", index: i, tool });
+      });
+      send({ type: "complete", planned: authored.steps.length });
       return res.end();
     }
 

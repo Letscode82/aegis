@@ -1685,6 +1685,9 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const recordedRef = useRef(new Set());
+  // G1-2 — trigger keywords of active authored workflows, so a request that
+  // matches a user-built workflow is routed to the governed planner (/run).
+  const authoredKwRef = useRef([]);
   // E1 / SK-5 — the skill a `prefill` click armed the composer with, so
   // submitting the completed prompt dispatches to the skill's own surface
   // (draft canvas / governed playbook incl. its pinned reviewSkillId / router)
@@ -2396,7 +2399,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     // the SAME detector the server's /run route uses, so the client never sends
     // a spine-eligible request down the single-ticket intake path. Questions
     // (intent "ask") never reach here, so e.g. a SEBI question stays an answer.
-    if (intent === "file") { if (detectSpineRecipe(t) || looksCompound(t) || looksToolish(t)) planAndRun(t); else clarifyThenFile(t); return; }
+    const matchesAuthored = (() => { const low = t.toLowerCase(); return (authoredKwRef.current || []).some((k) => k && low.includes(k)); })();
+    if (intent === "file") { if (detectSpineRecipe(t) || matchesAuthored || looksCompound(t) || looksToolish(t)) planAndRun(t); else clarifyThenFile(t); return; }
     const id = ++TURN_SEQ;
     const capability = intent === "capability";
     setTurns((ts) => [...ts, { id, kind: "ask", request: t, answer: null, answerLoading: !capability, answerError: null, capability }]);
@@ -2627,6 +2631,19 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [turns]);
+
+  // G1-2 — load active authored-workflow triggers so matching requests fan out
+  // into their governed plan (the server re-detects authoritatively; this only
+  // decides client-side routing to /run). Best-effort.
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    fetch("/api/one-legal/workflow-triggers")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (live && d && d.ok) authoredKwRef.current = (d.workflows || []).flatMap((w) => (w.triggerKeywords || []).map((k) => String(k).toLowerCase())).filter(Boolean); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [isOpen]);
 
   // Esc closes only the overlay variant (the embedded page has no close).
   useEffect(() => {
