@@ -16,6 +16,7 @@ const KNOWN_TOOL_IDS = new Set([
   "matter.investigation.start",
   "contracts.review.start",
   "contracts.submit-approval",
+  "contracts.finalize",
   "contracts.sign.request",
   "contracts.renewal.decision",
   "contracts.renewal.notice",
@@ -104,6 +105,7 @@ describe("ONE Legal spine recipes", () => {
       "contracts.draft",
       "contracts.review.start",
       "contracts.submit-approval",
+      "contracts.finalize",
       "contracts.sign.request",
     ]);
     expect(steps[0]!.dependsOn).toBeNull();

@@ -467,6 +467,7 @@ function CompoundCard({ turn, onOpenTicket, onOpenCockpit, onFollowUp, onApprove
                 {task.toolResult.detail && (
                   <div style={{ fontSize: 11.5, color: C.t2, lineHeight: 1.45 }}>{task.toolResult.detail}</div>
                 )}
+                {task.toolResult.reviewId && <ReviewRedlines reviewId={task.toolResult.reviewId} />}
               </div>
             )}
             {task.result && <ResultCard result={task.result} onOpenTicket={onOpenTicket} onOpenCockpit={onOpenCockpit} onFollowUp={onFollowUp} />}
@@ -906,6 +907,73 @@ function RedlineReview({ redline, onDecision, onAll, onApply, onDiscard }) {
   );
 }
 
+// F2 — playbook-review redlines, actionable inline. Rendered on the review
+// step's result card: each off-market / missing / fallback finding with its
+// rationale + suggested language and Accept / Reject buttons. Accept applies
+// the suggested text and flips the finding's AgentDecision gate; reject records
+// it. Same service + audit as the Contracts graded-review panel, so acting here
+// or there is one state. Lets the user resolve redlines before sign-off.
+const GRADE_TONE = { ESCALATE: "rd", MISSING: "rd", FALLBACK: "am", STANDARD: "t3" };
+function ReviewRedlines({ reviewId }) {
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState(true);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/one-legal/review?reviewId=${encodeURIComponent(reviewId)}`);
+      const d = await r.json().catch(() => ({}));
+      if (d && d.ok) setState(d);
+    } catch { /* best-effort — the deep link to Contracts still works */ }
+  }, [reviewId]);
+  useEffect(() => { load(); }, [load]);
+  const decide = async (findingId, verdict) => {
+    setBusy(findingId);
+    try {
+      await fetch("/api/one-legal/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reviewId, findingId, verdict }) });
+      await load();
+    } catch { /* ignore — reload reflects server truth */ } finally { setBusy(""); }
+  };
+  if (!state || !Array.isArray(state.findings) || state.findings.length === 0) return null;
+  const pending = state.findings.filter((f) => f.decision === "PENDING").length;
+  return (
+    <div style={{ marginTop: 8, border: `1px solid ${C.br}`, borderRadius: 8, overflow: "hidden" }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: C.s1, border: "none", cursor: "pointer", color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4 }}>
+        <span style={{ color: C.tl }}>{open ? "▾" : "▸"}</span>
+        <span style={{ textTransform: "uppercase", letterSpacing: 0.8 }}>Redlines · {state.findings.length}</span>
+        {pending > 0
+          ? <span style={{ color: C.am, fontSize: 10 }}>{pending} to resolve before signing</span>
+          : <span style={{ color: C.gn, fontSize: 10 }}>all resolved ✓</span>}
+        <span style={{ marginLeft: "auto", color: C.t3, fontSize: 10 }}>{state.riskBand || ""}</span>
+      </button>
+      {open && (
+        <div style={{ padding: "4px 8px 8px" }}>
+          {state.findings.map((f) => {
+            const tone = C[GRADE_TONE[f.grade] || "t3"];
+            const decided = f.decision && f.decision !== "PENDING";
+            return (
+              <div key={f.id} style={{ padding: "8px 2px", borderTop: `1px solid ${C.br}` }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 3 }}>
+                  <span style={{ fontSize: 12, fontFamily: SR, color: C.t1 }}>{f.clauseType}</span>
+                  <span style={{ fontSize: 8.5, fontFamily: M, color: tone, border: `1px solid ${tone}`, borderRadius: 3, padding: "0 5px", letterSpacing: 0.5, textTransform: "uppercase" }}>{f.grade}</span>
+                  {decided && <span style={{ fontSize: 9, fontFamily: M, color: f.decision === "REJECTED" ? C.rd : C.gn, letterSpacing: 0.5 }}>{f.decision === "REJECTED" ? "✕ rejected" : "✓ accepted"}</span>}
+                </div>
+                {f.rationale && <div style={{ fontSize: 11, color: C.t2, lineHeight: 1.45, marginBottom: 4 }}>{f.rationale}</div>}
+                {f.suggestedText && <div style={{ fontSize: 11, color: C.t2, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 5, padding: "6px 8px", marginBottom: 6, whiteSpace: "pre-wrap", maxHeight: 120, overflowY: "auto" }}><span style={{ fontSize: 8.5, fontFamily: M, color: C.tl, letterSpacing: 0.6, textTransform: "uppercase" }}>Suggested</span><br />{f.suggestedText}</div>}
+                {!decided && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button type="button" disabled={busy === f.id} onClick={() => decide(f.id, "accept")} style={{ cursor: "pointer", border: `1px solid ${C.gn}`, background: "transparent", color: C.gn, borderRadius: 4, fontSize: 10, fontFamily: M, letterSpacing: 0.5, padding: "3px 10px", textTransform: "uppercase", opacity: busy === f.id ? 0.5 : 1 }}>✓ Accept</button>
+                    <button type="button" disabled={busy === f.id} onClick={() => decide(f.id, "reject")} style={{ cursor: "pointer", border: `1px solid ${C.rd}`, background: "transparent", color: C.rd, borderRadius: 4, fontSize: 10, fontFamily: M, letterSpacing: 0.5, padding: "3px 10px", textTransform: "uppercase", opacity: busy === f.id ? 0.5 : 1 }}>✕ Reject</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Artifact canvas (C1) — an editable draft (memo/email/clause/…) the user edits
 // in place and can save. Saving persists + indexes the doc (citable later).
 function ArtifactCard({ turn, onSave, onRegenerate, onFileInstead }) {
@@ -1267,6 +1335,63 @@ function LadderCard({ turn }) {
   );
 }
 
+// F4 — group the flat Recent list into workflow runs. Every governed step of
+// one ONE Legal run is recorded with the same `request` text and lands adjacent
+// in the newest-first history, so consecutive same-request rows are one run.
+function groupRecentRuns(items) {
+  const groups = [];
+  for (const h of items) {
+    const key = (h.request || "").trim();
+    const last = groups[groups.length - 1];
+    if (key && last && last.key === key) last.items.push(h);
+    else groups.push({ key, request: h.request, items: [h] });
+  }
+  return groups;
+}
+// Deep-link a recorded step to its exact resource (contracts read ?contract=).
+function navParamsForHistory(h) {
+  return h && h.navigate === "contracts" && h.resourceId ? { contract: h.resourceId } : undefined;
+}
+
+// A multi-step workflow run in the Recent list: the request we ran, the ordered
+// steps we followed, and each step's outcome — expandable, each step a deep link.
+function RunGroupRow({ group, onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const steps = [...group.items].reverse(); // recorded desc → show chronological
+  const anyError = group.items.some((h) => h.status === "error");
+  const title = (group.request || steps[0]?.title || "Workflow run").trim();
+  return (
+    <div style={{ marginBottom: 3, border: `1px solid ${C.br}`, borderRadius: 8, overflow: "hidden" }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} title="Show this workflow — request, steps, outcome" style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", background: C.s1, border: "none", cursor: "pointer" }}>
+        <span aria-hidden="true" style={{ fontSize: 10, color: C.tl, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
+        <span aria-hidden="true" style={{ fontSize: 11, color: anyError ? C.am : C.gn, flexShrink: 0 }}>⛓</span>
+        <span style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 11.5, color: C.t1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>
+          <div style={{ fontSize: 9.5, color: C.t4, fontFamily: M }}>Workflow · {steps.length} steps{anyError ? " · 1+ failed" : ""}</div>
+        </span>
+      </button>
+      {open && (
+        <div style={{ padding: "2px 6px 6px" }}>
+          {steps.map((h, i) => {
+            const nav = h.navigate && onNavigate ? () => onNavigate(h.navigate, navParamsForHistory(h)) : undefined;
+            return (
+              <button key={h.id} type="button" onClick={nav} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, padding: "5px 6px", background: "transparent", border: "none", borderTop: `1px solid ${C.br}`, cursor: nav ? "pointer" : "default" }}>
+                <span style={{ fontSize: 9, fontFamily: M, color: C.t4, flexShrink: 0, width: 14 }}>{i + 1}</span>
+                <span aria-hidden="true" style={{ fontSize: 11, color: h.status === "error" ? C.rd : C.gn, flexShrink: 0 }}>{h.status === "error" ? "✕" : "✓"}</span>
+                <span style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 11, color: C.t2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{h.resourceLabel || h.title}</div>
+                  <div style={{ fontSize: 9, color: C.t4, fontFamily: M }}>{h.toolId || h.kind}</div>
+                </span>
+                {nav && <span aria-hidden="true" style={{ fontSize: 10, color: C.t4, flexShrink: 0 }}>→</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Cowork-style right rail (à la Claude): Progress / Working folder / Context /
 // Skills, all derived from the live turns — no separate state.
 function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, onReopen, historyScope, onHistoryScope }) {
@@ -1384,13 +1509,17 @@ function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onRunSkill, o
         )}
         {(!history || history.length === 0)
           ? <div style={{ fontSize: 12, color: C.t4 }}>{historyScope === "mine" ? "No activity yet across your sessions." : "Nothing in this session yet."}</div>
-          : history.slice(0, historyScope === "mine" ? 20 : 8).map((h) => {
-            // OL-5: a row is clickable if it can be reopened (has a saved
-            // answer) or navigated to a resource. Reopen takes priority.
+          : groupRecentRuns(history.slice(0, historyScope === "mine" ? 20 : 8)).map((g, gi) => {
+            // A workflow run (2+ steps sharing one request) renders as an
+            // expandable group — the request, the steps, and each outcome.
+            if (g.items.length > 1) return <RunGroupRow key={`run-${gi}`} group={g} onNavigate={onNavigate} />;
+            // A single task keeps the one-row behaviour: reopen if it has a
+            // saved answer, else navigate to its resource.
+            const h = g.items[0];
             const canReopen = !!(h.hasAnswer && onReopen);
             const canNavigate = !!(h.navigate && onNavigate);
             const clickable = canReopen || canNavigate;
-            const onClick = canReopen ? () => onReopen(h) : canNavigate ? () => onNavigate(h.navigate) : undefined;
+            const onClick = canReopen ? () => onReopen(h) : canNavigate ? () => onNavigate(h.navigate, navParamsForHistory(h)) : undefined;
             return (
               <button key={h.id} type="button" onClick={onClick} title={canReopen ? "Reopen this" : undefined} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 9, padding: "6px 8px", marginBottom: 3, background: "transparent", border: `1px solid ${C.br}`, borderRadius: 8, cursor: clickable ? "pointer" : "default" }}>
                 <span aria-hidden="true" style={{ fontSize: 12, color: h.status === "error" ? C.rd : C.gn }}>{h.status === "error" ? "✕" : "✓"}</span>

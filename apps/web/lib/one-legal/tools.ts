@@ -25,6 +25,7 @@ import {
   requestSignature,
   recordRenewalDecision,
   markRenewalNoticeSent,
+  updateContract,
 } from "@aegis/contracts";
 import { createDsarRequest, createIncident, markRegulatorNotified, createAssessment, createRopa } from "@aegis/privacy";
 import { runAndPersistReview, approveInvoice } from "@aegis/spend";
@@ -47,6 +48,9 @@ export interface ToolResult {
   /** Extra query params appended to the deep-link so "Open →" lands on the
    *  exact resource (e.g. { contract: "<id>" }), not just the module list. */
   navParams?: Record<string, string>;
+  /** Set by the playbook-review step: the review whose findings the console
+   *  surfaces inline (accept / reject each redline before sign-off). */
+  reviewId?: string;
 }
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
@@ -219,6 +223,7 @@ const contractDraft: OneLegalTool<ContractArgs> = {
       {
         title: args.title,
         type: args.type,
+        counterpartyName: args.counterparty || undefined,
         body: CONTRACT_SKELETON(args.type, args.title, { counterparty: args.counterparty, termMonths: args.termMonths, governingLaw: args.governingLaw }),
         value: args.value ?? undefined,
         currency: args.currency || undefined,
@@ -267,21 +272,44 @@ const contractReviewStart: OneLegalTool<ContractTargetArgs> = {
       navigate: "contracts",
       detail,
       navParams: { contract: args.contractId },
+      reviewId: review.id,
     };
   },
 };
 
-const contractSubmitApproval: OneLegalTool<ContractTargetArgs> = {
+// Reviewer-facing ladder choices → the seeded workflow definition key. "Auto"
+// leaves the pick to the server resolver (routing rule / type default).
+const LADDER_CHOICES: Record<string, string | null> = {
+  "Auto — pick by contract type (recommended)": null,
+  "Full commercial ladder": "clm_contract_approval",
+  "NDA fast-track": "nda_fasttrack",
+};
+const LADDER_CHOICE_LABELS = Object.keys(LADDER_CHOICES);
+const LADDER_CHOICE_DEFAULT = "Auto — pick by contract type (recommended)";
+
+interface SubmitApprovalArgs { contractId: string; ladderKey: string | null }
+
+const contractSubmitApproval: OneLegalTool<SubmitApprovalArgs> = {
   id: "contracts.submit-approval",
   label: "Route for approval",
   kind: "write",
   permission: Permission.ContractsApprove,
   resourceType: "Contract",
   needsTarget: { kind: "contract", label: "Contract" },
-  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
-  summary: () => "Submit the contract into the governance approval ladder (NDA fast-track or the full commercial ladder) — moves it to IN_REVIEW",
+  fields: [
+    { key: "ladder", label: "Approval ladder", type: "select", required: true, options: LADDER_CHOICE_LABELS, infer: () => LADDER_CHOICE_DEFAULT },
+  ],
+  deriveArgs: (_text, targetId, values) => {
+    const choice = fieldStr(values, "ladder");
+    const ladderKey = (choice && choice in LADDER_CHOICES ? LADDER_CHOICES[choice] : null) ?? null;
+    return { contractId: targetId || "", ladderKey };
+  },
+  summary: (args) => {
+    const name = Object.keys(LADDER_CHOICES).find((k) => LADDER_CHOICES[k] === args.ladderKey);
+    return `Submit the contract into the ${args.ladderKey ? `"${name}"` : "type-matched"} governance approval ladder — moves it to IN_REVIEW`;
+  },
   run: async (args, user) => {
-    const sub = await submitContractForApproval(user.organizationId, args.contractId, { id: user.id, type: "USER" });
+    const sub = await submitContractForApproval(user.organizationId, args.contractId, { id: user.id, type: "USER" }, { ladderKey: args.ladderKey });
     // Name the ladder that was started so the step reads as a decision, not a
     // dead-end "done" (the smoke-test complaint). submitContractForApproval
     // picks NDA fast-track vs the full commercial ladder by contract type; the
@@ -295,6 +323,49 @@ const contractSubmitApproval: OneLegalTool<ContractTargetArgs> = {
       label: "Approval ladder",
       navigate: "contracts",
       detail: `Routed into a ${ladderDesc}${currentStage ? `, now at "${currentStage}"` : ""} — status IN_REVIEW. Approve each stage in the contract's approval ladder.`,
+      navParams: { contract: args.contractId },
+    };
+  },
+};
+
+const PAYMENT_TERMS = ["Net 15", "Net 30", "Net 45", "Net 60", "Net 90", "Due on receipt", "Milestone-based"];
+interface FinalizeArgs { contractId: string; effectiveDate: string | null; expiryDate: string | null; paymentTerms: string | null }
+
+// Pre-signature completeness gate. The required fields are the key terms that
+// render blank on a fresh draft (effective date, payment terms); the reviewer
+// must fill them before the sign step unlocks — "highlight the blanks and let
+// me correct them before sign-off". Patches the contract via updateContract.
+const contractFinalize: OneLegalTool<FinalizeArgs> = {
+  id: "contracts.finalize",
+  label: "Finalize key terms",
+  kind: "write",
+  permission: Permission.ContractsApprove,
+  resourceType: "Contract",
+  needsTarget: { kind: "contract", label: "Contract" },
+  fields: [
+    { key: "effectiveDate", label: "Effective date", type: "date", required: true },
+    { key: "expiryDate", label: "Expiry date", type: "date" },
+    { key: "paymentTerms", label: "Payment terms", type: "select", required: true, options: PAYMENT_TERMS, infer: () => "Net 45" },
+  ],
+  deriveArgs: (_text, targetId, values) => ({
+    contractId: targetId || "",
+    effectiveDate: fieldStr(values, "effectiveDate") || null,
+    expiryDate: fieldStr(values, "expiryDate") || null,
+    paymentTerms: fieldStr(values, "paymentTerms") || null,
+  }),
+  summary: (args) => `Fill the key terms before signature — effective ${args.effectiveDate || "—"}, payment ${args.paymentTerms || "—"}`,
+  run: async (args, user) => {
+    const patch: Record<string, unknown> = {};
+    if (args.effectiveDate) patch.effectiveDate = new Date(args.effectiveDate);
+    if (args.expiryDate) patch.expiryDate = new Date(args.expiryDate);
+    if (args.paymentTerms) patch.paymentTerms = args.paymentTerms;
+    await updateContract(user.organizationId, args.contractId, patch, { id: user.id, type: "USER" });
+    return {
+      resourceId: args.contractId,
+      resourceLabel: "Key terms finalized",
+      label: "Key terms",
+      navigate: "contracts",
+      detail: `Effective ${args.effectiveDate || "—"}${args.expiryDate ? ` · expires ${args.expiryDate}` : ""} · payment ${args.paymentTerms || "—"}. Ready for signature.`,
       navParams: { contract: args.contractId },
     };
   },
@@ -800,6 +871,7 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [contractDraft.id]: contractDraft as OneLegalTool<unknown>,
   [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
   [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
+  [contractFinalize.id]: contractFinalize as OneLegalTool<unknown>,
   [contractSignRequest.id]: contractSignRequest as OneLegalTool<unknown>,
   [renewalDecision.id]: renewalDecision as OneLegalTool<unknown>,
   [renewalNotice.id]: renewalNotice as OneLegalTool<unknown>,
