@@ -661,7 +661,7 @@ function decisionSeed(toolId: string, text: string, resourceType: string, args: 
 
 export async function executeGovernedTool(
   tool: OneLegalTool<unknown>,
-  input: { text: string; targetId?: string; user: AuthUser },
+  input: { text: string; targetId?: string; user: AuthUser; workflow?: { runId: string; stepIndex: number; labels: string[] } | null },
   opts: { route: string },
 ): Promise<GovernedExecution> {
   const { text, targetId, user } = input;
@@ -762,6 +762,7 @@ export async function executeGovernedTool(
           navigate: result.navigate,
         },
         matterId,
+        workflow: input.workflow ?? null,
       });
       requestNumber = ticket?.ticketId ?? null;
     } catch { /* tracking ticket is best-effort — never undo the action */ }
