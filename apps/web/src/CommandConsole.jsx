@@ -469,6 +469,7 @@ function CompoundCard({ turn, onOpenTicket, onOpenCockpit, onFollowUp, onApprove
                 )}
                 {task.toolResult.reviewId && <ReviewRedlines reviewId={task.toolResult.reviewId} />}
                 {task.toolResult.deliverable && <DeliverableCard deliverable={task.toolResult.deliverable} />}
+                {task.toolResult.approvalContractId && <ApprovalLadder contractId={task.toolResult.approvalContractId} />}
               </div>
             )}
             {task.result && <ResultCard result={task.result} onOpenTicket={onOpenTicket} onOpenCockpit={onOpenCockpit} onFollowUp={onFollowUp} />}
@@ -1015,6 +1016,75 @@ function DeliverableCard({ deliverable }) {
         <button type="button" onClick={download} disabled={downloading} style={{ ...primaryBtn, fontSize: 10, padding: "4px 11px", opacity: downloading ? 0.6 : 1 }}>{downloading ? "…" : "Download .docx"}</button>
       </div>
       {open && <div style={{ padding: "12px 16px", maxHeight: 420, overflowY: "auto", background: C.bg }}><Markdown text={deliverable.markdown} /></div>}
+    </div>
+  );
+}
+
+// T36 — the contract's approval ladder, live and actionable in the ONE Legal
+// window. Reads + advances through the authoritative Contracts approval
+// endpoints (the ones that run the status + AI-review side effects), so
+// approving a stage here drives the SAME ladder the Cockpit + Contracts show:
+// one state, three views.
+const RAG_HEX = { GREEN: "gn", AMBER: "am", RED: "rd" };
+function ApprovalLadder({ contractId }) {
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(true);
+  const load = useCallback(async () => {
+    try { const d = await fetch(`/api/contracts/${encodeURIComponent(contractId)}/approval`).then((r) => r.json()); if (d && d.ok) setState(d.state); } catch { /* best-effort — deep link to Contracts still works */ }
+  }, [contractId]);
+  useEffect(() => { load(); }, [load]);
+  const act = async (action) => {
+    setBusy(true); setErr(null);
+    try {
+      const d = await fetch(`/api/contracts/${encodeURIComponent(contractId)}/approval/act`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).then((r) => r.json());
+      if (d && d.ok) setState(d.state); else setErr((d && d.error) || "Action failed.");
+    } catch { setErr("Action failed."); } finally { setBusy(false); }
+  };
+  if (!state || !state.hasLadder) return null;
+  const steps = state.steps || [];
+  const done = state.ladderStatus !== "IN_PROGRESS";
+  const current = state.currentStep;
+  const f = current && current.kind === "AGENT" ? current.findings : null;
+  const actBtn = (label, color, action) => (
+    <button type="button" disabled={busy} onClick={() => act(action)} style={{ cursor: "pointer", border: `1px solid ${color}`, background: "transparent", color, borderRadius: 4, fontSize: 10, fontFamily: M, letterSpacing: 0.5, padding: "3px 10px", textTransform: "uppercase", opacity: busy ? 0.5 : 1 }}>{label}</button>
+  );
+  return (
+    <div style={{ marginTop: 8, border: `1px solid ${C.br}`, borderRadius: 8, overflow: "hidden" }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", background: C.s1, border: "none", cursor: "pointer", color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4 }}>
+        <span style={{ color: C.tl }}>{open ? "▾" : "▸"}</span>
+        <span style={{ textTransform: "uppercase", letterSpacing: 0.8 }}>Approval ladder · {steps.length} stages</span>
+        <span style={{ marginLeft: "auto", fontSize: 10, color: done ? (state.ladderStatus === "COMPLETED" ? C.gn : C.t3) : C.am }}>{done ? state.ladderStatus : `at "${current?.name || ""}"`}</span>
+      </button>
+      {open && (
+        <div style={{ padding: "8px 10px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: f || !done ? 8 : 0 }}>
+            {steps.map((s) => (
+              <span key={s.stepOrder} title={s.name} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span style={{ width: 8, height: 8, borderRadius: "50%", display: "inline-block", background: s.state === "done" ? C.gn : s.state === "current" ? C[RAG_HEX[s.rag] || "am"] : C.br }} />
+                <span style={{ fontSize: 10, fontFamily: M, color: s.state === "current" ? C.t1 : C.t3 }}>{s.name}{s.kind === "AGENT" ? " ◉" : ""}</span>
+              </span>
+            ))}
+          </div>
+          {f && (
+            <div style={{ fontSize: 11, color: C.t2, background: C.s1, border: `1px solid ${C.br}`, borderRadius: 5, padding: "6px 8px", marginBottom: 8, lineHeight: 1.45 }}>
+              <span style={{ fontSize: 8.5, fontFamily: M, color: f.band === "RED" ? C.rd : f.band === "AMBER" ? C.am : C.gn, letterSpacing: 0.6, textTransform: "uppercase" }}>AI risk review{f.band ? ` · ${f.band}` : ""}{f.deviationCount != null ? ` · ${f.deviationCount} deviation${f.deviationCount === 1 ? "" : "s"}` : ""}</span>
+              {f.summary && <><br />{f.summary}</>}
+              {f.suggestedAction && <><br /><span style={{ color: C.t3 }}>Suggested: {f.suggestedAction}</span></>}
+            </div>
+          )}
+          {!done && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              {actBtn("✓ Approve stage", C.gn, "approve")}
+              {state.currentStepOrder > 1 && actBtn("↩ Send back", C.am, "send_back")}
+              {actBtn("✕ Reject", C.rd, "reject")}
+              {current?.approverRole && <span style={{ fontSize: 9, fontFamily: M, color: C.t4, letterSpacing: 0.4 }}>role: {current.approverRole}</span>}
+            </div>
+          )}
+          {err && <div style={{ marginTop: 6, fontSize: 10.5, color: C.rd, fontFamily: M }}>⚠ {err}</div>}
+        </div>
+      )}
     </div>
   );
 }

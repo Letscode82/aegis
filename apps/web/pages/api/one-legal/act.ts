@@ -70,6 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       navParams: result.navParams ?? null,
       reviewId: result.reviewId ?? null,
       deliverable: result.deliverable ?? null,
+      approvalContractId: result.approvalContractId ?? null,
       argsSummary: result.argsSummary,
       requestNumber: result.requestNumber,
     });
