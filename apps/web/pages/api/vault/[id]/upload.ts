@@ -13,6 +13,7 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { prisma, logAudit, DocumentOwnerType } from "@aegis/db";
 import { extractDocumentText, UnsupportedDocumentFormatError, DocumentParseError } from "@aegis/documents";
 import { indexResource } from "@aegis/search";
+import { canAccessVault, linkDocumentToVault } from "../../../../lib/secure-vault";
 import { assertAndAudit } from "../../../../lib/authz";
 
 export const config = { api: { bodyParser: { sizeLimit: "5mb" } } };
@@ -29,8 +30,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const vaultId = typeof req.query.id === "string" ? req.query.id : "";
     await assertAndAudit(user, Permission.KnowledgeContribute, { resourceType: "Vault", resourceId: vaultId, route: "vault.upload" });
-    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true } });
+    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true, isSecure: true } });
     if (!vault) return res.status(404).json({ ok: false, error: "Vault not found." });
+    if (vault.isSecure && !(await canAccessVault(user.organizationId, user.id, vaultId))) {
+      return res.status(403).json({ ok: false, error: "You don't have access to this secure data room." });
+    }
 
     const body = (req.body || {}) as Record<string, unknown>;
     const filename = (typeof body.filename === "string" ? body.filename : "").trim() || "document";
@@ -78,6 +82,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       afterJson: { name: filename, format, sizeBytes: buf.length, charCount: text.length, vaultId },
       metadata: { source: "vault-upload" },
     });
+
+    // Secure room: link the document into the permission graph so members
+    // inherit view access (and the ACL filter can see it).
+    if (vault.isSecure) {
+      try { await linkDocumentToVault(user.organizationId, vaultId, doc.id); } catch { /* best-effort; doc + audit already written */ }
+    }
 
     try {
       await indexResource({ organizationId: user.organizationId, ownerType: "DOCUMENT", ownerId: doc.id, documentId: doc.id, text });

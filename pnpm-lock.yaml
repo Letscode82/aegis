@@ -26,6 +26,9 @@ importers:
       '@aegis/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@aegis/authz-graph':
+        specifier: workspace:*
+        version: link:../../packages/authz-graph
       '@aegis/connectors':
         specifier: workspace:*
         version: link:../../packages/connectors

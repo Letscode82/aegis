@@ -4407,6 +4407,13 @@ model Vault {
   name           String
   description    String?
   createdById    String?
+  /// SP1c — a secure data room: access is membership-gated via the
+  /// @aegis/authz-graph permission graph (vaultId == project id), and its
+  /// cited Q&A is ACL-trimmed to the caller's authorized documents. A
+  /// non-secure vault keeps the org-wide knowledge:read_all behaviour.
+  isSecure       Boolean  @default(false)
+  /// Optional link to the matter (e.g. the M&A deal) the room belongs to.
+  matterId       String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
