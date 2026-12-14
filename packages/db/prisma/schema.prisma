@@ -4488,3 +4488,26 @@ model OrgConnectorCredential {
   @@unique([organizationId, connectorId])
   @@index([organizationId, status])
 }
+
+/// ReBAC relation tuple (`object#relation@subject`) — the Zanzibar-style
+/// permission graph behind Secure Projects / data rooms (SP1a). `subjectRelation`
+/// is "" for a plain subject, or a relation name for a userset (group:eng#member).
+/// organizationId is a plain scalar (no Organization back-relation) to keep the
+/// migration localized, mirroring the privacy DSAR tables.
+model RelationTuple {
+  id              String   @id @default(cuid())
+  organizationId  String
+  objectType      String
+  objectId        String
+  relation        String
+  subjectType     String
+  subjectId       String
+  subjectRelation String   @default("")
+  createdAt       DateTime @default(now())
+  createdById     String?
+
+  @@unique([organizationId, objectType, objectId, relation, subjectType, subjectId, subjectRelation])
+  @@index([organizationId, objectType, objectId, relation])
+  @@index([organizationId, objectType, relation, subjectType, subjectId])
+  @@index([organizationId, objectType, relation])
+}
