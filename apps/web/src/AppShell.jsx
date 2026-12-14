@@ -17,6 +17,7 @@ import { NoticeCockpit } from "./views/notice-cockpit.jsx";
 import { LitigationCommandCenter } from "./views/litigation-command-center.jsx";
 import { InvestigationsHub } from "./views/investigations-hub.jsx";
 import { AdminUsersShell, AdminRolesShell } from "./views/admin-shell.jsx";
+import { WorkflowBuilderShell } from "./views/workflow-builder-shell.jsx";
 import { UserBadge } from "./views/user-badge.jsx";
 import { PreviewRoleSwitcher, PreviewRoleBanner } from "./views/preview-role-switcher.jsx";
 import { CommandBar } from "./CommandBar.jsx";
@@ -132,7 +133,8 @@ export default function App(){
     notices:NoticeCockpit,
     litigation:LitigationCommandCenter,
     architecture:ArchitectureView,
-    users:AdminUsersShell,roles:AdminRolesShell,audit:AuditLogShell};
+    users:AdminUsersShell,roles:AdminRolesShell,audit:AuditLogShell,
+    workflows:WorkflowBuilderShell};
   // In the intake-only profile, any view outside the allowed set (e.g. a
   // stale ?view= deep link) falls back to Intake so hidden modules can't
   // be reached through the URL.

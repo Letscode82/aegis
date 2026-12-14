@@ -35,6 +35,7 @@ export const NAV=[
   // three hide, the entire ADMIN group header doesn't render.
   // Server-side checks on /api/admin/* and /api/audit-log are the
   // authoritative gates.
+  {id:"workflows",label:"Workflow Builder",icon:"⚙",c:C.em,group:"ADMIN",permission:"admin:agents:manage"},
   {id:"users",label:"Users",icon:"◈",c:C.bl,group:"ADMIN",permission:"admin:manage_users"},
   {id:"roles",label:"Roles",icon:"◆",c:C.pp,group:"ADMIN",permission:"admin:manage_roles"},
   {id:"audit",label:"Audit Log",icon:"◇",c:C.am,group:"ADMIN",permission:"audit:read_all"},
