@@ -257,20 +257,32 @@ const contractSubmitApproval: OneLegalTool<ContractTargetArgs> = {
   },
 };
 
-const contractSignRequest: OneLegalTool<ContractTargetArgs> = {
+interface SignArgs { contractId: string; party: "INTERNAL" | "COUNTERPARTY"; signerName: string; signerEmail: string }
+
+const contractSignRequest: OneLegalTool<SignArgs> = {
   id: "contracts.sign.request",
   label: "Send for signature",
   kind: "write",
   permission: Permission.ContractsExecute,
   resourceType: "Contract",
   needsTarget: { kind: "contract", label: "Contract" },
-  deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
-  summary: () => "Mint a native e-signature link for our authorized signatory (assign the named signer + counterparty on the contract page)",
+  fields: [
+    { key: "signerName", label: "Signer name", type: "text", required: true, placeholder: "Jordan Lee" },
+    { key: "signerEmail", label: "Signer email", type: "text", placeholder: "jordan@ourcompany.com" },
+    { key: "party", label: "Signing party", type: "select", required: true, options: ["INTERNAL", "COUNTERPARTY"], infer: () => "INTERNAL" },
+  ],
+  deriveArgs: (_text, targetId, values) => ({
+    contractId: targetId || "",
+    party: (fieldStr(values, "party") === "COUNTERPARTY" ? "COUNTERPARTY" : "INTERNAL"),
+    signerName: fieldStr(values, "signerName") || "Authorized signatory",
+    signerEmail: fieldStr(values, "signerEmail"),
+  }),
+  summary: (args) => `Mint a native e-signature link for ${args.signerName} (${args.party === "COUNTERPARTY" ? "counterparty" : "our side"})`,
   run: async (args, user) => {
     const minted = await requestSignature(
       user.organizationId,
       args.contractId,
-      { party: "INTERNAL", signerName: "Authorized signatory" },
+      { party: args.party, signerName: args.signerName, signerEmail: args.signerEmail || null },
       { id: user.id, type: "USER" },
     );
     return { resourceId: args.contractId, resourceLabel: `Signing ${minted.requestId.slice(0, 8)}`, label: "E-signature", navigate: "contracts" };
@@ -476,7 +488,15 @@ const legalHoldCreate: OneLegalTool<HoldArgs> = {
   permission: Permission.MatterLegalHoldIssue,
   resourceType: "LegalHold",
   needsTarget: { kind: "matter", label: "Matter" },
-  deriveArgs: (text, targetId) => ({ matterId: targetId || "", title: inferTitle(text) || "Legal hold", scopeDescription: text.replace(/\s+/g, " ").trim().slice(0, 500) }),
+  fields: [
+    { key: "title", label: "Hold title", type: "text", required: true, infer: (t) => inferTitle(t) || "Legal hold" },
+    { key: "scopeDescription", label: "Preservation scope (what must be preserved)", type: "text", required: true, placeholder: "All emails, documents and data relating to…" },
+  ],
+  deriveArgs: (text, targetId, values) => ({
+    matterId: targetId || "",
+    title: (fieldStr(values, "title") || inferTitle(text) || "Legal hold").slice(0, 180),
+    scopeDescription: (fieldStr(values, "scopeDescription") || text.replace(/\s+/g, " ").trim()).slice(0, 500),
+  }),
   summary: (args) => `Create a legal hold on the selected matter — "${args.title}" (starts in DRAFT)`,
   run: async (args, user) => {
     const h = await createLegalHold({ matterId: args.matterId, title: args.title, scopeDescription: args.scopeDescription }, { id: user.id, organizationId: user.organizationId });
@@ -499,7 +519,7 @@ function inferCounterpartyName(text: string): string {
   return p && p[1] ? p[1].trim().slice(0, 120) : "";
 }
 
-interface SanctionsArgs { name: string }
+interface SanctionsArgs { name: string; country: string }
 
 const sanctionsScreen: OneLegalTool<SanctionsArgs> = {
   id: "risk.sanctions.screen",
@@ -507,12 +527,16 @@ const sanctionsScreen: OneLegalTool<SanctionsArgs> = {
   kind: "read",
   permission: Permission.RegulatoryRead,
   resourceType: "SanctionsScreen",
-  deriveArgs: (text) => ({ name: inferCounterpartyName(text) }),
+  fields: [
+    { key: "name", label: "Party to screen", type: "text", required: true, placeholder: "Zenith Global Ltd", infer: inferCounterpartyName },
+    { key: "country", label: "Country / jurisdiction (optional)", type: "text", placeholder: "US" },
+  ],
+  deriveArgs: (text, _t, values) => ({ name: fieldStr(values, "name") || inferCounterpartyName(text), country: fieldStr(values, "country") }),
   summary: (args) => args.name
-    ? `Run an OFAC / denied-party screen on "${args.name}" — clear / hit / unavailable, chain-sealed`
+    ? `Run an OFAC / denied-party screen on "${args.name}"${args.country ? ` (${args.country})` : ""} — clear / hit / unavailable, chain-sealed`
     : "Run an OFAC / denied-party screen on the counterparty — clear / hit / unavailable, chain-sealed",
   run: async (args, user) => {
-    const result = await screenAgainstSanctions(args.name, null);
+    const result = await screenAgainstSanctions(args.name, args.country || null);
     const who = args.name || "counterparty";
     return {
       resourceId: `sanctions:${who}`.slice(0, 120),
@@ -557,7 +581,7 @@ const RENEWAL_LABEL: Record<RenewalDecisionT, string> = {
   NON_RENEWAL: "not renew (let it lapse at expiry)",
 };
 
-interface RenewalDecisionArgs { contractId: string; decision: RenewalDecisionT }
+interface RenewalDecisionArgs { contractId: string; decision: RenewalDecisionT; reason: string }
 
 const renewalDecision: OneLegalTool<RenewalDecisionArgs> = {
   id: "contracts.renewal.decision",
@@ -566,10 +590,18 @@ const renewalDecision: OneLegalTool<RenewalDecisionArgs> = {
   permission: Permission.ContractsApprove,
   resourceType: "Contract",
   needsTarget: { kind: "contract", label: "Contract" },
-  deriveArgs: (text, targetId) => ({ contractId: targetId || "", decision: inferRenewalDecision(text) }),
+  fields: [
+    { key: "decision", label: "Renewal decision", type: "select", required: true, options: ["RENEW", "RENEGOTIATE", "NON_RENEWAL"], infer: (t) => inferRenewalDecision(t) },
+    { key: "reason", label: "Reason / rationale", type: "text", placeholder: "Pricing uplift above cap — renegotiate" },
+  ],
+  deriveArgs: (text, targetId, values) => ({
+    contractId: targetId || "",
+    decision: (["RENEW", "RENEGOTIATE", "NON_RENEWAL"].includes(fieldStr(values, "decision")) ? fieldStr(values, "decision") : inferRenewalDecision(text)) as RenewalDecisionT,
+    reason: fieldStr(values, "reason"),
+  }),
   summary: (args) => `Record the GC's explicit decision to ${RENEWAL_LABEL[args.decision]} — closes the auto-renewal trap and chain-seals it`,
   run: async (args, user) => {
-    await recordRenewalDecision(user.organizationId, args.contractId, { decision: args.decision }, { id: user.id, type: "USER" });
+    await recordRenewalDecision(user.organizationId, args.contractId, { decision: args.decision, reason: args.reason || undefined }, { id: user.id, type: "USER" });
     return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: `Renewal · ${args.decision}`, navigate: "contracts" };
   },
 };
