@@ -936,11 +936,24 @@ function TicketDescription({ticket}){
 }
 
 // Ticket detail panel — the left side
+// A governed ONE Legal action links its tracking ticket to the durable record
+// it created in a module (Contract, DSAR, Incident, …) via the aiTriage fields.
+// Resolve that to a click-through: Matter has a dedicated detail page; the other
+// modules open to their module view (deep-link-by-id is a follow-up).
+function governedResourceHref(tr){
+  if(!tr||!tr.navigate) return null;
+  if(tr.resourceType==="Matter"&&tr.resourceId) return `/matter/${tr.resourceId}`;
+  try{ const u=new URL(window.location.href); u.searchParams.set("view",tr.navigate); return u.pathname+u.search; }
+  catch{ return `/?view=${encodeURIComponent(tr.navigate)}`; }
+}
+
 export function TicketDetailPanel({ticket,compact}){
   const[convExpanded,setConvExpanded]=useState(false);
   if(!ticket) return null;
   const conv=ticket.conversation;
   const fromCopilot=ticket._source==="copilot";
+  const gov=ticket.aiTriage&&ticket.aiTriage.governed?ticket.aiTriage:null;
+  const govHref=gov?governedResourceHref(gov):null;
 
   return <div>
     <Card>
@@ -950,9 +963,10 @@ export function TicketDetailPanel({ticket,compact}){
             <span style={{fontSize:10,fontFamily:M,color:C.cy,letterSpacing:1.5,fontWeight:600}}>{ticket.id}</span>
             <Pill t={ticket.type} c={C.t2} g={C.s2}/>
             <Pill t={ticket.priority?.toUpperCase()} c={pc(ticket.priority)}/>
-            <Pill t={ticket._source==="copilot"?"VIA COPILOT":"VIA FORM"} c={ticket._source==="copilot"?C.em:C.tl}/>
+            <Pill t={gov?"VIA ONE LEGAL":ticket._source==="copilot"?"VIA COPILOT":"VIA FORM"} c={gov||ticket._source==="copilot"?C.em:C.tl}/>
             {ticket.triagedBy&&<Pill t={`TRIAGED → ${ticket.triagedAction?.toUpperCase()}`} c={C.gn}/>}
             {ticket.matterId&&<a href={`/matter/${ticket.matterId}`} style={{textDecoration:"none"}}><Pill t="↗ MATTER LINKED" c={C.cy}/></a>}
+            {gov&&govHref&&<a href={govHref} style={{textDecoration:"none"}} title={`Open the ${gov.resourceType} this request created`}><Pill t={`↗ ${String(gov.resourceLabel||gov.resourceType||"RECORD").toUpperCase()}`.slice(0,42)} c={C.cy}/></a>}
           </div>
           <TicketDescription ticket={ticket}/>
         </div>
@@ -968,13 +982,20 @@ export function TicketDetailPanel({ticket,compact}){
           one accordion so the description leads (UX review U1). */}
       {(() => {
         const detail = <>
-          {ticket.aiTriage&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.cy}`,marginBottom:10}}>
-            <div style={{fontSize:9,fontFamily:M,color:C.cy,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>TRIAGE · {ticket.aiTriage.source?.toUpperCase()}</div>
-            <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Category:</span> {ticket.aiTriage.category}</div>
-            <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Risk:</span> {ticket.aiTriage.riskFlag}</div>
-            <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Suggested:</span> {ticket.aiTriage.suggestedAssignee}</div>
-            <div style={{fontSize:10,color:C.t3,fontFamily:M,marginTop:3}}>Confidence {ticket.aiTriage.confidence}% · {ticket.aiTriage.similarMatters} similar matters · {ticket.aiTriage.routingRule}</div>
-          </div>}
+          {gov
+            ? <div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.em}`,marginBottom:10}}>
+                <div style={{fontSize:9,fontFamily:M,color:C.em,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>GOVERNED · ONE LEGAL</div>
+                <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Action:</span> {gov.toolId}</div>
+                <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Created:</span> {gov.resourceType}{gov.resourceLabel?` · ${gov.resourceLabel}`:""}</div>
+                <div style={{fontSize:10,color:C.t3,fontFamily:M,marginTop:3}}>Human-approved in ONE Legal · PENDING→APPROVED AgentDecision · chain-sealed audit</div>
+              </div>
+            : ticket.aiTriage&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.cy}`,marginBottom:10}}>
+                <div style={{fontSize:9,fontFamily:M,color:C.cy,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>TRIAGE · {ticket.aiTriage.source?.toUpperCase()}</div>
+                <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Category:</span> {ticket.aiTriage.category}</div>
+                <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Risk:</span> {ticket.aiTriage.riskFlag}</div>
+                <div style={{fontSize:11,color:C.t1,lineHeight:1.5}}><span style={{color:C.t3}}>Suggested:</span> {ticket.aiTriage.suggestedAssignee}</div>
+                <div style={{fontSize:10,color:C.t3,fontFamily:M,marginTop:3}}>Confidence {ticket.aiTriage.confidence}% · {ticket.aiTriage.similarMatters} similar matters · {ticket.aiTriage.routingRule}</div>
+              </div>}
           {ticket.firedRules?.summaries?.length>0&&<div style={{padding:10,background:C.s1,borderRadius:4,borderLeft:`2px solid ${C.am}`,marginBottom:10}}>
             <div style={{fontSize:9,fontFamily:M,color:C.am,letterSpacing:1.5,textTransform:"uppercase",fontWeight:600,marginBottom:4}}>⚡ ROUTED BY {ticket.firedRules.summaries.length} RULE{ticket.firedRules.summaries.length===1?"":"S"}</div>
             {ticket.firedRules.summaries.map(s=><div key={s.id} style={{fontSize:11,color:C.t1,lineHeight:1.6}}>
