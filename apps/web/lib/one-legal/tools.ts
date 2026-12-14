@@ -26,6 +26,8 @@ import {
   recordRenewalDecision,
   markRenewalNoticeSent,
   updateContract,
+  listObligations,
+  getContractReview,
 } from "@aegis/contracts";
 import { createDsarRequest, createIncident, markRegulatorNotified, createAssessment, createRopa } from "@aegis/privacy";
 import { runAndPersistReview, approveInvoice } from "@aegis/spend";
@@ -1052,6 +1054,65 @@ const legalHoldNotice: OneLegalTool<HoldNoticeArgs> = {
   },
 };
 
+// G4 — finer-grained CLM document agents. Each reads an existing contract and
+// produces a work-product deliverable (shown in-window + saved as a Document on
+// the contract) — the kind of narrow doc task Harvey/Legora agents do.
+async function saveContractDeliverable(user: OneLegalUser, contractId: string, title: string, markdown: string): Promise<string | undefined> {
+  try {
+    const doc = await prisma.document.create({
+      data: { organizationId: user.organizationId, name: title, mimeType: "text/markdown", sizeBytes: markdown.length, storageUrl: `inline://clm-deliverable/${contractId}/${Date.now().toString(36)}`, ownerType: DocumentOwnerType.CONTRACT, ownerId: contractId, uploadedBy: user.id, extractedText: markdown },
+      select: { id: true },
+    });
+    return doc.id;
+  } catch { return undefined; }
+}
+
+const contractObligationsTable: OneLegalTool<ContractTargetArgs> = {
+  id: "contracts.obligations-table",
+  label: "Extract obligations to a table",
+  kind: "write",
+  permission: Permission.ContractsReadAll,
+  resourceType: "Document",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_t, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Extract this contract's obligations into a table (type · obligation · due · status)",
+  run: async (args, user) => {
+    const q = await listObligations(user.organizationId);
+    const rows = (q.rows || []).filter((r) => r.contractId === args.contractId);
+    const title = `Obligations — ${args.contractId.slice(0, 8)}`;
+    const header = `| # | Type | Obligation | Due | Status |\n|---|---|---|---|---|`;
+    const body = rows.length
+      ? rows.map((r, i) => `| ${i + 1} | ${r.obligationType} | ${r.description.replace(/\|/g, "/").replace(/\n/g, " ").slice(0, 160)} | ${r.dueDate ? r.dueDate.slice(0, 10) : "—"} | ${r.status} |`).join("\n")
+      : `| — | — | _No obligations extracted yet — extract the contract first._ | — | — |`;
+    const markdown = `# Obligations register — contract ${args.contractId.slice(0, 8)}\n\n${rows.length} obligation(s).\n\n${header}\n${body}\n`;
+    const documentId = await saveContractDeliverable(user, args.contractId, title, markdown);
+    return { resourceId: documentId || args.contractId, resourceLabel: title, label: "Obligations table", navigate: "contracts", navParams: { contract: args.contractId }, detail: `${rows.length} obligation(s) extracted into a table.`, deliverable: { title, markdown, documentId } };
+  },
+};
+
+const contractIssuesList: OneLegalTool<ContractTargetArgs> = {
+  id: "contracts.issues-list",
+  label: "Draft an issues list",
+  kind: "write",
+  permission: Permission.ContractsReadAll,
+  resourceType: "Document",
+  needsTarget: { kind: "contract", label: "Contract" },
+  deriveArgs: (_t, targetId) => ({ contractId: targetId || "" }),
+  summary: () => "Draft an issues list from the latest playbook review (off-market / missing clauses + suggested positions)",
+  run: async (args, user) => {
+    const latest = await prisma.contractReview.findFirst({ where: { contractId: args.contractId, organizationId: user.organizationId }, orderBy: { createdAt: "desc" }, select: { id: true } });
+    const review = latest ? await getContractReview(user.organizationId, latest.id) : null;
+    const findings = (review?.findings ?? []).filter((f) => f.grade !== "STANDARD");
+    const title = `Issues list — ${args.contractId.slice(0, 8)}`;
+    const items = findings.length
+      ? findings.map((f, i) => `${i + 1}. **${f.clauseType}** (${f.grade})${f.rationale ? ` — ${f.rationale}` : ""}${f.suggestedText ? `\n   - Suggested: ${f.suggestedText.replace(/\n/g, " ").slice(0, 300)}` : ""}`).join("\n")
+      : "_No open issues — run a playbook review first, or the contract is already on our positions._";
+    const markdown = `# Issues list — contract ${args.contractId.slice(0, 8)}\n\n${review ? `Verdict: ${review.verdict || "—"} · Risk: ${review.riskBand || "—"}` : "No review on file yet — run \"review against our playbook\" first."}\n\n## Open issues (${findings.length})\n${items}\n\n---\n*Generated from the latest playbook review. Resolve each item (accept / edit / reject) before signing.*`;
+    const documentId = await saveContractDeliverable(user, args.contractId, title, markdown);
+    return { resourceId: documentId || args.contractId, resourceLabel: title, label: "Issues list", navigate: "contracts", navParams: { contract: args.contractId }, detail: `${findings.length} open issue(s) from the latest review.`, deliverable: { title, markdown, documentId } };
+  },
+};
+
 // The registry. Keyed by tool id.
 export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [matterCreate.id]: matterCreate as OneLegalTool<unknown>,
@@ -1060,6 +1121,8 @@ export const TOOLS: Record<string, OneLegalTool<unknown>> = {
   [contractDraft.id]: contractDraft as OneLegalTool<unknown>,
   [contractReviewStart.id]: contractReviewStart as OneLegalTool<unknown>,
   [contractSubmitApproval.id]: contractSubmitApproval as OneLegalTool<unknown>,
+  [contractObligationsTable.id]: contractObligationsTable as OneLegalTool<unknown>,
+  [contractIssuesList.id]: contractIssuesList as OneLegalTool<unknown>,
   [contractFinalize.id]: contractFinalize as OneLegalTool<unknown>,
   [contractSignRequest.id]: contractSignRequest as OneLegalTool<unknown>,
   [renewalDecision.id]: renewalDecision as OneLegalTool<unknown>,
