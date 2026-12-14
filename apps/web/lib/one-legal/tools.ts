@@ -41,6 +41,21 @@ export interface ToolResult { resourceId: string; resourceLabel: string; label: 
  *  When set, the console renders a picker of that kind before Approve, and
  *  passes the chosen id back as `targetId`. */
 export interface ToolTarget { kind: "matter" | "invoice" | "hold" | "contract" | "incident"; label: string }
+/** A question the console asks before running a tool, so the created record is
+ *  complete (not a stub). Rendered on the proposal card; the answers flow to the
+ *  tool's deriveArgs as `values[key]`. Harvey/Legora pattern: gather the context
+ *  the action needs. `infer` pre-fills the field from the request text. */
+export interface ToolField {
+  key: string;
+  label: string;
+  type: "text" | "number" | "select" | "tags" | "date";
+  options?: string[];
+  required?: boolean;
+  placeholder?: string;
+  help?: string;
+  infer?: (text: string) => string;
+}
+export type ToolValues = Record<string, string>;
 export interface OneLegalTool<A> {
   id: string;
   label: string;
@@ -48,9 +63,25 @@ export interface OneLegalTool<A> {
   permission: Permission;
   resourceType: string;
   needsTarget?: ToolTarget;
-  deriveArgs: (text: string, targetId?: string) => A;
+  /** Inputs to collect before running, so the record is complete. */
+  fields?: ToolField[];
+  deriveArgs: (text: string, targetId?: string, values?: ToolValues) => A;
   summary: (args: A) => string;
   run: (args: A, user: OneLegalUser) => Promise<ToolResult>;
+}
+
+// ── Field value helpers (shared by the tools' deriveArgs) ────────────────────
+function fieldStr(values: ToolValues | undefined, key: string): string {
+  return values && typeof values[key] === "string" ? values[key]!.trim() : "";
+}
+function fieldNum(values: ToolValues | undefined, key: string): number | null {
+  const v = fieldStr(values, key);
+  if (!v) return null;
+  const n = Number(v.replace(/[^\d.-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+function fieldTags(values: ToolValues | undefined, key: string): string[] {
+  return fieldStr(values, key).split(/[,;\n]/).map((s) => s.trim()).filter(Boolean).slice(0, 40);
 }
 
 function inferTitle(text: string): string {
@@ -76,13 +107,21 @@ function inferMatterType(text: string): MatterType {
 
 interface MatterArgs { title: string; type: MatterType }
 
+const MATTER_TYPES: MatterType[] = ["LITIGATION", "EMPLOYMENT", "IP", "MA", "INVESTIGATION", "REGULATORY", "TRANSACTIONAL", "ADVISORY"];
 const matterCreate: OneLegalTool<MatterArgs> = {
   id: "matter.create",
   label: "Open a matter",
   kind: "write",
   permission: Permission.MatterCreate,
   resourceType: "Matter",
-  deriveArgs: (text) => ({ title: inferTitle(text), type: inferMatterType(text) }),
+  fields: [
+    { key: "title", label: "Matter title", type: "text", required: true, infer: inferTitle },
+    { key: "type", label: "Matter type", type: "select", required: true, options: MATTER_TYPES as unknown as string[], infer: (t) => inferMatterType(t) },
+  ],
+  deriveArgs: (text, _t, values) => ({
+    title: (fieldStr(values, "title") || inferTitle(text)).slice(0, 180),
+    type: (MATTER_TYPES.includes(fieldStr(values, "type") as MatterType) ? fieldStr(values, "type") : inferMatterType(text)) as MatterType,
+  }),
   summary: (args) => `Open a ${args.type} matter — "${args.title}"`,
   run: async (args, user) => {
     const m = await createMatter({ title: args.title, type: args.type }, { id: user.id, organizationId: user.organizationId });
@@ -103,7 +142,7 @@ function inferContractType(text: string): string {
   return "Agreement";
 }
 
-interface ContractArgs { title: string; type: string }
+interface ContractArgs { title: string; type: string; counterparty: string; value: number | null; currency: string; termMonths: number | null; governingLaw: string }
 
 // A standard "our-paper" skeleton the draft step persists as the contract body.
 // It is deliberately clause-rich so the deterministic extractor
@@ -111,35 +150,69 @@ interface ContractArgs { title: string; type: string }
 // contract exists — which is what makes draft → review chainable without an AI
 // call. Review then grades these clauses against the org playbook. The prose is
 // standard even-handed boilerplate; the human edits it on the contract page.
-const CONTRACT_SKELETON = (type: string, title: string): string =>
-  [
+// The guided inputs (counterparty / term / governing law) are woven in so the
+// draft reflects the deal, not a blank template.
+const CONTRACT_SKELETON = (type: string, title: string, opts: { counterparty?: string; termMonths?: number | null; governingLaw?: string } = {}): string => {
+  const cp = (opts.counterparty || "").trim() || "the Counterparty";
+  const termClause = opts.termMonths ? `an initial term of ${opts.termMonths} months` : "the initial term stated on the cover page";
+  const law = (opts.governingLaw || "").trim() || "the State of Delaware";
+  return [
     `${title}`,
     ``,
-    `This ${type} (the "Agreement") is entered into as of the Effective Date between the parties identified on the signature page.`,
+    `This ${type} (the "Agreement") is entered into as of the Effective Date between [Our Company] and ${cp} (each a "Party").`,
     ``,
     `1. Confidentiality. Each party shall keep the other party's Confidential Information confidential and use it solely to perform this Agreement. Confidentiality obligations are mutual and survive for three (3) years after termination.`,
-    `2. Term and Termination. This Agreement commences on the Effective Date and continues for the initial term stated on the cover page. Either party may terminate for convenience on thirty (30) days' written notice, and for cause on material breach uncured within thirty (30) days.`,
+    `2. Term and Termination. This Agreement commences on the Effective Date and continues for ${termClause}. Either party may terminate for convenience on thirty (30) days' written notice, and for cause on material breach uncured within thirty (30) days.`,
     `3. Fees and Payment. Fees are payable Net 45 days from the date of a valid invoice. Disputed amounts are handled in good faith and do not excuse payment of undisputed sums.`,
     `4. Intellectual Property. Each party retains ownership of its background intellectual property. Work product is assigned to the receiving party upon payment, subject to a license-back of background IP needed to use the deliverables.`,
     `5. Limitation of Liability. Except for the customary carve-outs (confidentiality, IP infringement, and indemnification), each party's aggregate liability is capped at the fees paid or payable in the twelve (12) months preceding the claim.`,
     `6. Indemnification. Each party shall indemnify the other against third-party claims arising from its breach of this Agreement or its gross negligence or wilful misconduct.`,
-    `7. Governing Law. This Agreement is governed by the laws of the State of Delaware, and the parties submit to the exclusive jurisdiction of the Delaware courts.`,
+    `7. Governing Law. This Agreement is governed by the laws of ${law}, and the parties submit to the exclusive jurisdiction of its courts.`,
     `8. Assignment. Neither party may assign this Agreement without the other party's prior written consent, except to an affiliate or a successor in a merger or sale of substantially all assets.`,
     `9. Warranty. Each party warrants it has the authority to enter into this Agreement and will perform in a professional and workmanlike manner.`,
   ].join("\n");
+};
 
+const CURRENCIES = ["USD", "EUR", "GBP", "INR", "SGD", "AUD"];
 const contractDraft: OneLegalTool<ContractArgs> = {
   id: "contracts.draft",
   label: "Draft a contract",
   kind: "write",
   permission: Permission.ContractsCreate,
   resourceType: "Contract",
-  deriveArgs: (text) => ({ title: inferTitle(text), type: inferContractType(text) }),
-  summary: (args) => `Draft a ${args.type} — "${args.title}" (starts in DRAFT with a standard our-paper body + extracted clauses)`,
+  fields: [
+    { key: "counterparty", label: "Counterparty (the other side)", type: "text", required: true, placeholder: "Acme Corp" },
+    { key: "type", label: "Contract type", type: "select", required: true, options: ["NDA", "MSA", "SOW", "DPA", "License", "Supply", "Agreement"], infer: inferContractType },
+    { key: "value", label: "Contract value", type: "number", placeholder: "250000" },
+    { key: "currency", label: "Currency", type: "select", options: CURRENCIES, infer: () => "USD" },
+    { key: "termMonths", label: "Initial term (months)", type: "number", placeholder: "24" },
+    { key: "governingLaw", label: "Governing law", type: "text", placeholder: "Delaware", infer: () => "Delaware" },
+  ],
+  deriveArgs: (text, _t, values) => {
+    const type = fieldStr(values, "type") || inferContractType(text);
+    const counterparty = fieldStr(values, "counterparty");
+    return {
+      title: (counterparty ? `${type} — ${counterparty}` : inferTitle(text)).slice(0, 160),
+      type,
+      counterparty,
+      value: fieldNum(values, "value"),
+      currency: fieldStr(values, "currency") || "USD",
+      termMonths: fieldNum(values, "termMonths"),
+      governingLaw: fieldStr(values, "governingLaw"),
+    };
+  },
+  summary: (args) => `Draft a ${args.type}${args.counterparty ? ` with ${args.counterparty}` : ""}${args.value != null ? ` · ${args.currency} ${args.value.toLocaleString()}` : ""} (starts in DRAFT, our paper, clauses extracted)`,
   run: async (args, user) => {
     const c = await authorContractFromTemplate(
       user.organizationId,
-      { title: args.title, type: args.type, body: CONTRACT_SKELETON(args.type, args.title) },
+      {
+        title: args.title,
+        type: args.type,
+        body: CONTRACT_SKELETON(args.type, args.title, { counterparty: args.counterparty, termMonths: args.termMonths, governingLaw: args.governingLaw }),
+        value: args.value ?? undefined,
+        currency: args.currency || undefined,
+        governingLaw: args.governingLaw || undefined,
+      },
       { id: user.id, type: "USER" },
     );
     return { resourceId: c.contractId, resourceLabel: c.title || c.contractId, label: `Contract · ${args.type}`, navigate: "contracts" };
@@ -215,7 +288,7 @@ function inferDsarType(text: string): string {
   return "ACCESS";
 }
 
-interface DsarArgs { requestType: string; jurisdiction: string }
+interface DsarArgs { requestType: string; jurisdiction: string; requesterName: string }
 
 const dsarCreate: OneLegalTool<DsarArgs> = {
   id: "privacy.dsar.create",
@@ -223,12 +296,21 @@ const dsarCreate: OneLegalTool<DsarArgs> = {
   kind: "write",
   permission: Permission.PrivacyDsarFulfill,
   resourceType: "DataSubjectRequest",
-  deriveArgs: (text) => ({ requestType: inferDsarType(text), jurisdiction: "US" }),
-  summary: (args) => `File a ${args.requestType} DSAR (${args.jurisdiction}) — capture the requester's identity in Privacy`,
+  fields: [
+    { key: "requesterName", label: "Requester (data subject)", type: "text", required: true, placeholder: "Jane Doe" },
+    { key: "requestType", label: "Request type", type: "select", required: true, options: ["ACCESS", "ERASURE", "CORRECTION", "PORTABILITY", "OBJECT", "RESTRICT_PROCESSING"], infer: (t) => inferDsarType(t) },
+    { key: "jurisdiction", label: "Jurisdiction / regime", type: "select", required: true, options: ["US", "EU", "UK", "IN", "CA", "BR"], infer: () => "US" },
+  ],
+  deriveArgs: (text, _t, values) => ({
+    requestType: fieldStr(values, "requestType") || inferDsarType(text),
+    jurisdiction: fieldStr(values, "jurisdiction") || "US",
+    requesterName: fieldStr(values, "requesterName") || "(requester — capture in Privacy)",
+  }),
+  summary: (args) => `File a ${args.requestType} DSAR for ${args.requesterName} (${args.jurisdiction})`,
   run: async (args, user) => {
     const d = await createDsarRequest(
       user.organizationId,
-      { requestType: args.requestType as never, jurisdiction: args.jurisdiction, requesterName: "(requester — capture in Privacy)", source: "internal" },
+      { requestType: args.requestType as never, jurisdiction: args.jurisdiction, requesterName: args.requesterName, source: "internal" },
       { id: user.id, type: "USER" },
     );
     return { resourceId: d.id, resourceLabel: d.id, label: `DSAR · ${args.requestType}`, navigate: "privacy" };
@@ -243,7 +325,7 @@ function inferIncidentSeverity(text: string): "HIGH" | "CRITICAL" {
   return "HIGH";
 }
 
-interface IncidentArgs { severity: "HIGH" | "CRITICAL"; description: string }
+interface IncidentArgs { severity: string; description: string; discoveredAt: string; affectedRecordsCount: number | null }
 
 const incidentCreate: OneLegalTool<IncidentArgs> = {
   id: "privacy.incident.create",
@@ -251,10 +333,30 @@ const incidentCreate: OneLegalTool<IncidentArgs> = {
   kind: "write",
   permission: Permission.PrivacyIncidentRespond,
   resourceType: "PrivacyIncident",
-  deriveArgs: (text) => ({ severity: inferIncidentSeverity(text), description: text.replace(/\s+/g, " ").trim().slice(0, 1000) }),
-  summary: (args) => `Open a ${args.severity} privacy/cyber incident — starts the regulator notification clock (GDPR Art. 33: 72 hours)`,
+  fields: [
+    { key: "severity", label: "Severity", type: "select", required: true, options: ["LOW", "MEDIUM", "HIGH", "CRITICAL"], infer: (t) => inferIncidentSeverity(t) },
+    { key: "affectedRecordsCount", label: "Records affected (est.)", type: "number", placeholder: "50000" },
+    { key: "discoveredAt", label: "Discovered on", type: "date" },
+    { key: "description", label: "What happened", type: "text", required: true, infer: (t) => t.replace(/\s+/g, " ").trim().slice(0, 300) },
+  ],
+  deriveArgs: (text, _t, values) => ({
+    severity: fieldStr(values, "severity") || inferIncidentSeverity(text),
+    description: fieldStr(values, "description") || text.replace(/\s+/g, " ").trim().slice(0, 1000),
+    discoveredAt: fieldStr(values, "discoveredAt"),
+    affectedRecordsCount: fieldNum(values, "affectedRecordsCount"),
+  }),
+  summary: (args) => `Open a ${args.severity} privacy/cyber incident${args.affectedRecordsCount != null ? ` · ${args.affectedRecordsCount.toLocaleString()} records` : ""} — starts the GDPR Art. 33 72-hour clock`,
   run: async (args, user) => {
-    const inc = await createIncident(user.organizationId, { severity: args.severity, description: args.description }, user.id);
+    const inc = await createIncident(
+      user.organizationId,
+      {
+        severity: args.severity,
+        description: args.description,
+        ...(args.discoveredAt ? { discoveredAt: args.discoveredAt } : {}),
+        ...(args.affectedRecordsCount != null ? { affectedRecordsCount: args.affectedRecordsCount } : {}),
+      },
+      user.id,
+    );
     return { resourceId: inc.id, resourceLabel: `Incident ${inc.id.slice(0, 8)} · ${args.severity}`, label: "Privacy incident", navigate: "privacy" };
   },
 };
@@ -286,8 +388,15 @@ const dpiaCreate: OneLegalTool<DpiaArgs> = {
   kind: "write",
   permission: Permission.PrivacyDpiaRead,
   resourceType: "PrivacyAssessment",
-  deriveArgs: (text) => ({ title: `DPIA — ${inferTitle(text)}`.slice(0, 180), subject: text.replace(/\s+/g, " ").trim().slice(0, 300) }),
-  summary: (args) => `Open a DRAFT DPIA — "${args.title}" (template questions ready; complete + approve in Privacy)`,
+  fields: [
+    { key: "subject", label: "What is being assessed? (system / activity)", type: "text", required: true, placeholder: "New marketing analytics platform" },
+    { key: "title", label: "DPIA title", type: "text", required: true, infer: (t) => `DPIA — ${inferTitle(t)}`.slice(0, 180) },
+  ],
+  deriveArgs: (text, _t, values) => ({
+    title: (fieldStr(values, "title") || `DPIA — ${inferTitle(text)}`).slice(0, 180),
+    subject: (fieldStr(values, "subject") || text.replace(/\s+/g, " ").trim()).slice(0, 300),
+  }),
+  summary: (args) => `Open a DRAFT DPIA — "${args.title}" on ${args.subject} (template questions ready; complete + approve in Privacy)`,
   run: async (args, user) => {
     const a = await createAssessment(user.organizationId, { type: "DPIA", title: args.title, subject: args.subject }, user.id);
     return { resourceId: a.id, resourceLabel: a.title || a.id, label: "DPIA", navigate: "privacy" };
@@ -295,7 +404,25 @@ const dpiaCreate: OneLegalTool<DpiaArgs> = {
 };
 
 // ROPA entry (Article 30 record of processing).
-interface RopaArgs { name: string }
+interface RopaArgs {
+  name: string;
+  lawfulBasis: string;
+  retentionPeriodDays: number | null;
+  dataTypes: string[];
+  dataSubjectCategories: string[];
+  systems: string[];
+  transferredCountries: string[];
+}
+
+// Infer the activity name from the request ("register a processing activity for
+// marketing" → "Marketing"); the rest are asked so the Article-30 record is
+// complete instead of a 0-day / no-basis stub.
+function inferRopaName(text: string): string {
+  const m = (text || "").match(/\bfor\s+([\w &/-]{2,60})/i);
+  const raw = (m && m[1] ? m[1] : inferTitle(text)).replace(/\b(ropa|processing activity|record of processing)\b/gi, "").trim();
+  const s = raw || inferTitle(text);
+  return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 180);
+}
 
 const ropaCreate: OneLegalTool<RopaArgs> = {
   id: "privacy.ropa.create",
@@ -303,10 +430,39 @@ const ropaCreate: OneLegalTool<RopaArgs> = {
   kind: "write",
   permission: Permission.PrivacyDpiaRead,
   resourceType: "DataProcessingActivity",
-  deriveArgs: (text) => ({ name: inferTitle(text).slice(0, 180) }),
-  summary: (args) => `Register an Article-30 record of processing — "${args.name}" (fill lawful basis, retention + data types in Privacy)`,
+  fields: [
+    { key: "name", label: "Activity name", type: "text", required: true, placeholder: "Marketing analytics", infer: inferRopaName },
+    { key: "lawfulBasis", label: "Lawful basis (GDPR Art. 6)", type: "select", required: true, options: ["Consent", "Contract", "Legal obligation", "Vital interests", "Public task", "Legitimate interests"] },
+    { key: "retentionPeriodDays", label: "Retention (days)", type: "number", required: true, placeholder: "365" },
+    { key: "dataTypes", label: "Data categories", type: "tags", placeholder: "email, name, purchase history" },
+    { key: "dataSubjectCategories", label: "Data subjects", type: "tags", placeholder: "customers, prospects" },
+    { key: "systems", label: "Systems", type: "tags", placeholder: "Salesforce, Mailchimp" },
+    { key: "transferredCountries", label: "Cross-border transfers (countries)", type: "tags", placeholder: "US, IN" },
+  ],
+  deriveArgs: (text, _targetId, values) => ({
+    name: (fieldStr(values, "name") || inferRopaName(text)).slice(0, 180),
+    lawfulBasis: fieldStr(values, "lawfulBasis"),
+    retentionPeriodDays: fieldNum(values, "retentionPeriodDays"),
+    dataTypes: fieldTags(values, "dataTypes"),
+    dataSubjectCategories: fieldTags(values, "dataSubjectCategories"),
+    systems: fieldTags(values, "systems"),
+    transferredCountries: fieldTags(values, "transferredCountries"),
+  }),
+  summary: (args) => `Register an Article-30 record of processing — "${args.name}"${args.lawfulBasis ? ` · ${args.lawfulBasis}` : ""}${args.retentionPeriodDays != null ? ` · retain ${args.retentionPeriodDays}d` : ""}`,
   run: async (args, user) => {
-    const r = await createRopa(user.organizationId, { name: args.name }, user.id);
+    const r = await createRopa(
+      user.organizationId,
+      {
+        name: args.name,
+        lawfulBasis: args.lawfulBasis || undefined,
+        retentionPeriodDays: args.retentionPeriodDays ?? undefined,
+        dataTypes: args.dataTypes,
+        dataSubjectCategories: args.dataSubjectCategories,
+        systems: args.systems,
+        transferredCountries: args.transferredCountries,
+      },
+      user.id,
+    );
     return { resourceId: r.id, resourceLabel: r.name || r.id, label: "ROPA entry", navigate: "privacy" };
   },
 };
@@ -596,7 +752,18 @@ export function selectToolId(text: string): string | null {
   return null;
 }
 
-export interface ToolProposal { id: string; label: string; argsSummary: string; needsTarget?: ToolTarget }
+/** Wire-safe field for the client (no functions): `default` is pre-computed from
+ *  the request text so the form opens pre-filled where we can infer a value. */
+export interface DisplayField { key: string; label: string; type: ToolField["type"]; options?: string[]; required?: boolean; placeholder?: string; help?: string; default?: string }
+export interface ToolProposal { id: string; label: string; argsSummary: string; needsTarget?: ToolTarget; fields?: DisplayField[] }
+
+function displayFields(tool: OneLegalTool<unknown>, text: string): DisplayField[] | undefined {
+  if (!tool.fields || !tool.fields.length) return undefined;
+  return tool.fields.map((f) => ({
+    key: f.key, label: f.label, type: f.type, options: f.options, required: f.required, placeholder: f.placeholder, help: f.help,
+    default: f.infer ? String(f.infer(text) || "").slice(0, 300) : "",
+  }));
+}
 
 /** A display-only proposal for a specific tool id (no execution). Used by the
  *  spine planner, which selects tools by id rather than from free text. */
@@ -604,7 +771,7 @@ export function proposalForTool(toolId: string, text: string): ToolProposal | nu
   const tool = TOOLS[toolId];
   if (!tool) return null;
   const args = tool.deriveArgs(text);
-  return { id: toolId, label: tool.label, argsSummary: tool.summary(args), needsTarget: tool.needsTarget };
+  return { id: toolId, label: tool.label, argsSummary: tool.summary(args), needsTarget: tool.needsTarget, fields: displayFields(tool, text) };
 }
 
 /** A display-only proposal for the console (no execution). */
@@ -661,12 +828,12 @@ function decisionSeed(toolId: string, text: string, resourceType: string, args: 
 
 export async function executeGovernedTool(
   tool: OneLegalTool<unknown>,
-  input: { text: string; targetId?: string; user: AuthUser; workflow?: { runId: string; stepIndex: number; labels: string[] } | null },
+  input: { text: string; targetId?: string; user: AuthUser; values?: ToolValues; workflow?: { runId: string; stepIndex: number; labels: string[] } | null },
   opts: { route: string },
 ): Promise<GovernedExecution> {
   const { text, targetId, user } = input;
   const actor: OneLegalUser = { id: user.id, organizationId: user.organizationId };
-  const args = tool.deriveArgs(text, targetId);
+  const args = tool.deriveArgs(text, targetId, input.values);
   const argsSummary = tool.summary(args);
 
   // Phase 1 — PENDING proposal, recorded before any mutation. The resource it
