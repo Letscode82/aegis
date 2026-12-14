@@ -32,6 +32,8 @@ import {
   IntakeSource,
   IntakeStatus,
 } from "@aegis/db";
+import { startWorkflow } from "@aegis/workflow";
+import { defaultLadderKeyForType } from "../workflow-bridge/server";
 
 export interface GovernedActionTicketInput {
   organizationId: string;
@@ -213,6 +215,38 @@ export async function recordGovernedActionTicket(
       resourceId: input.resource.id,
     },
   });
+
+  // Phase 1c — auto-assign the matching governance ladder so the Triage Cockpit
+  // renders a live ladder (RAG / SLA / approve-reject) for this workflow, running
+  // in the ticket's own module context. Queue-only: startWorkflow queues the
+  // opening step (it does NOT run an agent inline), so we stay within the request
+  // budget. Best-effort — a missing/unseeded library never blocks the governed
+  // action, which already stands on its AgentDecision + chain-sealed audit.
+  try {
+    const ladderKey = defaultLadderKeyForType(typeLabel);
+    if (ladderKey) {
+      const def = await prisma.workflowDefinition.findUnique({
+        where: { organizationId_key: { organizationId, key: ladderKey } },
+        select: { isActive: true },
+      });
+      if (def?.isActive) {
+        const already = await prisma.workflowInstance.findFirst({
+          where: { organizationId, entityType: "intake_ticket", entityId: ticketId },
+          select: { id: true },
+        });
+        if (!already) {
+          await startWorkflow({
+            organizationId,
+            definitionKey: ladderKey,
+            entityType: "intake_ticket",
+            entityId: ticketId,
+            startedById: actor.id,
+            context: { source: "one-legal", governed: true, toolId: input.tool.id, resourceId: input.resource.id },
+          });
+        }
+      }
+    }
+  } catch { /* ladder is best-effort — never blocks the governed action */ }
 
   return { ticketId };
 }
