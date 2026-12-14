@@ -24,6 +24,41 @@ import { CommandConsole } from "./CommandConsole.jsx";
 import { WorkFeedView } from "./views/work-feed.jsx";
 import { VaultShell } from "./views/vault-shell.jsx";
 
+// ── Merged module surfaces ───────────────────────────────────────────
+// A few canonical modules absorbed an adjacent demo surface into a single
+// nav entry (Legal Spend ⊃ Outside Counsel, Governance ⊃ Board Pack,
+// Cyber & Privacy = Privacy/DSAR + Cyber Response). Each renders the two
+// existing views behind a lightweight sub-tab bar — no component moved,
+// the old ?view= deep links still resolve to the standalone surfaces.
+function MergedTabs({ tabs }) {
+  const [active, setActive] = useState(tabs[0]?.key);
+  const Active = (tabs.find((t) => t.key === active) || tabs[0]).Comp;
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 2, borderBottom: `1px solid ${C.br}`, marginBottom: 18, flexWrap: "wrap" }}>
+        {tabs.map((t) => {
+          const on = t.key === active;
+          return (
+            <button key={t.key} type="button" onClick={() => setActive(t.key)} style={{ padding: "9px 16px", background: "transparent", border: "none", borderBottom: on ? `2px solid ${C.em}` : "2px solid transparent", color: on ? C.t1 : C.t3, fontFamily: SR, fontSize: 14, fontWeight: on ? 600 : 400, cursor: "pointer", marginBottom: -1 }}>
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+      {Active && <Active />}
+    </div>
+  );
+}
+function SpendShell() {
+  return <MergedTabs tabs={[{ key: "spend", label: "Legal Spend", Comp: SpendDashboard }, { key: "ocm", label: "Outside Counsel", Comp: OutsideCounselView }]} />;
+}
+function GovernanceBoardShell() {
+  return <MergedTabs tabs={[{ key: "governance", label: "Governance", Comp: GovernanceView }, { key: "board", label: "Board Pack", Comp: BoardReportView }]} />;
+}
+function CyberPrivacyShell() {
+  return <MergedTabs tabs={[{ key: "privacy", label: "Privacy & DSAR", Comp: PrivacyShell }, { key: "cyber", label: "Cyber Response", Comp: CyberView }]} />;
+}
+
 // Reads `?view=...` on first mount so deep links (e.g. /matter/[id]
 // rewriting to /?view=matters&matterId=...) land in the right tile.
 // Subsequent state changes don't push to the URL — Aurora is one-page,
@@ -85,9 +120,10 @@ export default function App(){
   const V={mission:MissionControlView,today:DailyView,alerts:AlertsView,approvals:ApprovalsView,
     intake:IntakeView,matters:MatterManagementShell,contracts:ContractsRepository,
     regulatory:RegulatoryDemoView,graph:RiskGraphView,scenarios:ScenariosView,
-    ocm:OutsideCounselView,spend:SpendDashboard,governance:GovernanceView,
+    // Merged surfaces (the nav entries); standalone ids kept for deep links.
+    spend:SpendShell,governance:GovernanceBoardShell,privacy:CyberPrivacyShell,
+    ocm:OutsideCounselView,
     cyber:CyberView,brain:BrainDemoView,board:BoardReportView,activity:WorkFeedView,
-    privacy:PrivacyShell,
     dsar:PrivacyShell,
     vault:VaultShell,
     investigations:InvestigationsHub,
