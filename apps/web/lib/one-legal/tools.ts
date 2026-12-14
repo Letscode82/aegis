@@ -56,6 +56,10 @@ export interface ToolResult {
    *  console renders it in-window — read + download — so the workflow ends with
    *  its deliverable on the same screen, not only a link away. */
   deliverable?: { title: string; markdown: string; documentId?: string };
+  /** Set by the route-for-approval step: the contract whose approval ladder the
+   *  console renders live and actionable inline (T36) — approving a stage here
+   *  drives the same ladder the Cockpit + Contracts show. */
+  approvalContractId?: string;
 }
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
@@ -327,8 +331,9 @@ const contractSubmitApproval: OneLegalTool<SubmitApprovalArgs> = {
       resourceLabel: ladderDesc,
       label: "Approval ladder",
       navigate: "contracts",
-      detail: `Routed into a ${ladderDesc}${currentStage ? `, now at "${currentStage}"` : ""} — status IN_REVIEW. Approve each stage in the contract's approval ladder.`,
+      detail: `Routed into a ${ladderDesc}${currentStage ? `, now at "${currentStage}"` : ""} — status IN_REVIEW. Approve each stage below, or in the contract's workspace.`,
       navParams: { contract: args.contractId },
+      approvalContractId: args.contractId,
     };
   },
 };
