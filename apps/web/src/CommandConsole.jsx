@@ -2609,8 +2609,12 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         if (t.savedDocumentId) rec(`art-${t.id}`, { title: (t.title || "Draft").slice(0, 80), request: t.request, kind: "file", status: "done", resourceType: "Document", resourceId: t.savedDocumentId, resourceLabel: t.title });
       } else if (t.kind === "compound") {
         for (const tk of t.tasks) {
+          // Record every step under the run's ORIGINAL request (not the per-step
+          // request, which some recipes prefix) so Recent groups them into one
+          // workflow and "Reopen workflow" re-plans the real command. The tool
+          // already executed with its own per-step request.
           if (tk.result || tk.toolResult || tk.error) rec(`c-${tk.id}`, {
-            title: tk.title, request: tk.request, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
+            title: tk.title, request: t.request, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
             resourceType: tk.toolResult ? tk.toolResult.label : (tk.result ? "IntakeTicket" : undefined),
             resourceId: tk.toolResult?.resourceId || tk.result?.ticketId, resourceLabel: tk.toolResult?.resourceLabel || tk.result?.ticketId,
             navigate: tk.toolResult?.navigate || (tk.result ? "intake" : undefined), error: tk.error,
