@@ -52,14 +52,31 @@ function SecureMembers({ vaultId, canManage }) {
       if (d.ok) setMembers(d.members); else setErr(d.error || "Could not remove.");
     } catch { setErr("Could not remove."); } finally { setBusy(false); }
   };
+  const exportReport = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const d = await fetch(`/api/vault/${encodeURIComponent(vaultId)}/access-report`).then((r) => r.json());
+      if (!d.ok) { setErr(d.error || "Could not export the access report."); return; }
+      const blob = new Blob([JSON.stringify(d.report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `access-report-${vaultId}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setErr("Could not export the access report."); } finally { setBusy(false); }
+  };
   const inp = { background: C.cd, border: `1px solid ${C.br}`, borderRadius: 8, color: C.t1, fontFamily: F, fontSize: 12, padding: "6px 9px", outline: "none" };
   return (
     <div style={{ marginBottom: 14, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "hidden" }}>
-      <button type="button" onClick={() => setOpen((o) => !o)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", background: C.s1, border: "none", cursor: "pointer", color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4 }}>
-        <span style={{ color: C.em }}>{open ? "▾" : "▸"}</span>
-        <span style={{ textTransform: "uppercase", letterSpacing: 0.8 }}>Room members{members ? ` · ${members.length}` : ""}</span>
-        {!canManage && <span style={{ marginLeft: "auto", fontSize: 9, color: C.t4, fontFamily: M }}>view only</span>}
-      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", background: C.s1, color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4 }}>
+        <button type="button" onClick={() => setOpen((o) => !o)} style={{ flex: 1, textAlign: "left", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", cursor: "pointer", color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4, padding: 0 }}>
+          <span style={{ color: C.em }}>{open ? "▾" : "▸"}</span>
+          <span style={{ textTransform: "uppercase", letterSpacing: 0.8 }}>Room members{members ? ` · ${members.length}` : ""}</span>
+        </button>
+        {canManage
+          ? <button type="button" disabled={busy} onClick={exportReport} title="Download the chain-sealed access report — who could see what, when" style={{ background: "transparent", border: "none", fontSize: 9, color: C.em, fontFamily: M, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer" }}>⤓ Access report</button>
+          : <span style={{ fontSize: 9, color: C.t4, fontFamily: M }}>view only</span>}
+      </div>
       {open && (
         <div style={{ padding: "8px 12px" }}>
           {(members || []).map((m) => (
