@@ -24,12 +24,77 @@ function readBase64(file) {
   });
 }
 
+// SP1c-2 — secure data-room membership. Lists members; an owner can add (by
+// email) / remove roles. Access changes are chain-sealed server-side.
+function SecureMembers({ vaultId, canManage }) {
+  const [members, setMembers] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("member");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const load = useCallback(async () => {
+    try { const d = await fetch(`/api/vault/${encodeURIComponent(vaultId)}/members`).then((r) => r.json()); if (d.ok) setMembers(d.members); } catch { /* best-effort */ }
+  }, [vaultId]);
+  useEffect(() => { load(); }, [load]);
+  const add = async () => {
+    if (!email.trim()) return;
+    setBusy(true); setErr(null);
+    try {
+      const d = await fetch(`/api/vault/${encodeURIComponent(vaultId)}/members`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim(), role }) }).then((r) => r.json());
+      if (d.ok) { setEmail(""); setMembers(d.members); } else setErr(d.error || "Could not add member.");
+    } catch { setErr("Could not add member."); } finally { setBusy(false); }
+  };
+  const remove = async (m) => {
+    setBusy(true); setErr(null);
+    try {
+      const d = await fetch(`/api/vault/${encodeURIComponent(vaultId)}/members`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: m.userId, role: m.role }) }).then((r) => r.json());
+      if (d.ok) setMembers(d.members); else setErr(d.error || "Could not remove.");
+    } catch { setErr("Could not remove."); } finally { setBusy(false); }
+  };
+  const inp = { background: C.cd, border: `1px solid ${C.br}`, borderRadius: 8, color: C.t1, fontFamily: F, fontSize: 12, padding: "6px 9px", outline: "none" };
+  return (
+    <div style={{ marginBottom: 14, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "hidden" }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", background: C.s1, border: "none", cursor: "pointer", color: C.t1, fontFamily: M, fontSize: 11, letterSpacing: 0.4 }}>
+        <span style={{ color: C.em }}>{open ? "▾" : "▸"}</span>
+        <span style={{ textTransform: "uppercase", letterSpacing: 0.8 }}>Room members{members ? ` · ${members.length}` : ""}</span>
+        {!canManage && <span style={{ marginLeft: "auto", fontSize: 9, color: C.t4, fontFamily: M }}>view only</span>}
+      </button>
+      {open && (
+        <div style={{ padding: "8px 12px" }}>
+          {(members || []).map((m) => (
+            <div key={m.userId + m.role} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderTop: `1px solid ${C.br}` }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: C.t1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{m.name || m.email || m.userId}</span>
+              <span style={{ fontSize: 9, fontFamily: M, color: C.t3, border: `1px solid ${C.br}`, borderRadius: 4, padding: "1px 7px", textTransform: "uppercase" }}>{m.role}</span>
+              {canManage && <button type="button" disabled={busy} onClick={() => remove(m)} style={{ background: "transparent", border: `1px solid ${C.rd}`, color: C.rd, borderRadius: 4, fontSize: 10, fontFamily: M, padding: "2px 8px", cursor: "pointer" }}>Remove</button>}
+            </div>
+          ))}
+          {members && members.length === 0 && <div style={{ fontSize: 11, color: C.t4, padding: "6px 0" }}>No members yet.</div>}
+          {canManage && (
+            <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+              <input value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} placeholder="Add by email…" style={{ ...inp, flex: 1, minWidth: 140 }} />
+              <select value={role} onChange={(e) => setRole(e.target.value)} style={{ background: C.cd, border: `1px solid ${C.br}`, borderRadius: 8, color: C.t2, fontFamily: M, fontSize: 11, padding: "6px 8px" }}>
+                <option value="member">Member</option>
+                <option value="reviewer">Reviewer</option>
+                <option value="owner">Owner</option>
+              </select>
+              <button type="button" disabled={busy || !email.trim()} onClick={add} style={{ background: C.em, color: C.bg, border: "none", borderRadius: 8, padding: "0 14px", fontFamily: M, fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer", opacity: busy || !email.trim() ? 0.5 : 1 }}>Add</button>
+            </div>
+          )}
+          {err && <div style={{ marginTop: 6, fontSize: 10.5, color: C.rd, fontFamily: M }}>⚠ {err}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function VaultShell() {
   const [vaults, setVaults] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null); // {vault, documents}
   const [newName, setNewName] = useState("");
+  const [newSecure, setNewSecure] = useState(false);
   const [creating, setCreating] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
@@ -76,15 +141,15 @@ export function VaultShell() {
     setCreating(true);
     setError(null);
     try {
-      const d = await fetch("/api/vault", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.json());
-      if (d.ok) { setNewName(""); await loadVaults(); setSelectedId(d.vault.id); }
+      const d = await fetch("/api/vault", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, isSecure: newSecure }) }).then((r) => r.json());
+      if (d.ok) { setNewName(""); setNewSecure(false); await loadVaults(); setSelectedId(d.vault.id); }
       else setError(d.error || "Could not create the vault.");
     } catch {
       setError("Could not create the vault.");
     } finally {
       setCreating(false);
     }
-  }, [newName, loadVaults]);
+  }, [newName, newSecure, loadVaults]);
 
   const uploadFile = useCallback(async (file) => {
     if (!file || !selectedId) return;
@@ -163,6 +228,10 @@ export function VaultShell() {
           />
           <button type="button" onClick={createVault} disabled={creating || !newName.trim()} style={{ background: C.em, color: C.bg, border: "none", borderRadius: 8, padding: "0 12px", fontFamily: M, fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer", opacity: creating || !newName.trim() ? 0.5 : 1 }}>+</button>
         </div>
+        <label style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 12, cursor: "pointer", fontSize: 11, color: C.t3, fontFamily: M }} title="A secure data room: access is per-member and AI Q&A is restricted to each user's authorized documents.">
+          <input type="checkbox" checked={newSecure} onChange={(e) => setNewSecure(e.target.checked)} style={{ accentColor: C.em }} />
+          🔒 Secure data room (per-member access)
+        </label>
         <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
           {loading ? (
             <div style={{ color: C.t4, fontFamily: M, fontSize: 11 }}>Loading…</div>
@@ -171,8 +240,8 @@ export function VaultShell() {
           ) : (
             vaults.map((v) => (
               <button key={v.id} type="button" onClick={() => setSelectedId(v.id)} style={{ width: "100%", textAlign: "left", background: selectedId === v.id ? C.emG : "transparent", border: `1px solid ${selectedId === v.id ? C.em : C.br}`, borderRadius: 10, padding: "9px 11px", marginBottom: 6, cursor: "pointer" }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: C.t1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.name}</div>
-                <div style={{ fontSize: 10, fontFamily: M, color: C.t4, marginTop: 2 }}>{v.documentCount} doc{v.documentCount === 1 ? "" : "s"}</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: C.t1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.isSecure ? "🔒 " : ""}{v.name}</div>
+                <div style={{ fontSize: 10, fontFamily: M, color: C.t4, marginTop: 2 }}>{v.documentCount} doc{v.documentCount === 1 ? "" : "s"}{v.isSecure ? " · secure room" : ""}</div>
               </button>
             ))
           )}
@@ -188,10 +257,12 @@ export function VaultShell() {
           </div>
         ) : (
           <>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 4 }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
               <span style={{ fontFamily: SR, fontSize: 22, color: C.t1 }}>{detail.vault.name}</span>
-              <span style={{ fontSize: 10, fontFamily: M, color: C.t4 }}>{detail.documents.length} document{detail.documents.length === 1 ? "" : "s"}</span>
+              {detail.vault.isSecure && <span style={{ fontSize: 9, fontFamily: M, color: C.em, border: `1px solid ${C.em}`, borderRadius: 4, padding: "2px 8px", letterSpacing: 0.6, textTransform: "uppercase" }}>🔒 Secure data room</span>}
+              <span style={{ fontSize: 10, fontFamily: M, color: C.t4 }}>{detail.documents.length} document{detail.documents.length === 1 ? "" : "s"}{detail.vault.isSecure ? " you can see" : ""}</span>
             </div>
+            {detail.vault.isSecure && <SecureMembers vaultId={detail.vault.id} canManage={!!detail.canManage} />}
             {detail.vault.description && <div style={{ fontSize: 12.5, color: C.t3, marginBottom: 12 }}>{detail.vault.description}</div>}
             <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14 }}>
               <input ref={fileRef} type="file" accept=".txt,.md,.markdown,.docx,.pdf,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style={{ display: "none" }} onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) uploadFile(f); e.target.value = ""; }} />
