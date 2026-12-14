@@ -1014,7 +1014,7 @@ function DeliverableCard({ deliverable }) {
         <button type="button" onClick={copy} style={{ ...ghostBtn, fontSize: 10, padding: "4px 9px" }}>Copy</button>
         <button type="button" onClick={download} disabled={downloading} style={{ ...primaryBtn, fontSize: 10, padding: "4px 11px", opacity: downloading ? 0.6 : 1 }}>{downloading ? "…" : "Download .docx"}</button>
       </div>
-      {open && <div style={{ padding: "12px 14px", maxHeight: 360, overflowY: "auto", background: C.bg, fontFamily: SR, fontSize: 13, lineHeight: 1.6, color: C.t1, whiteSpace: "pre-wrap" }}>{deliverable.markdown}</div>}
+      {open && <div style={{ padding: "12px 16px", maxHeight: 420, overflowY: "auto", background: C.bg }}><Markdown text={deliverable.markdown} /></div>}
     </div>
   );
 }
@@ -2609,8 +2609,12 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         if (t.savedDocumentId) rec(`art-${t.id}`, { title: (t.title || "Draft").slice(0, 80), request: t.request, kind: "file", status: "done", resourceType: "Document", resourceId: t.savedDocumentId, resourceLabel: t.title });
       } else if (t.kind === "compound") {
         for (const tk of t.tasks) {
+          // Record every step under the run's ORIGINAL request (not the per-step
+          // request, which some recipes prefix) so Recent groups them into one
+          // workflow and "Reopen workflow" re-plans the real command. The tool
+          // already executed with its own per-step request.
           if (tk.result || tk.toolResult || tk.error) rec(`c-${tk.id}`, {
-            title: tk.title, request: tk.request, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
+            title: tk.title, request: t.request, kind: tk.tool ? "tool" : "file", toolId: tk.tool?.id, status: tk.error ? "error" : "done",
             resourceType: tk.toolResult ? tk.toolResult.label : (tk.result ? "IntakeTicket" : undefined),
             resourceId: tk.toolResult?.resourceId || tk.result?.ticketId, resourceLabel: tk.toolResult?.resourceLabel || tk.result?.ticketId,
             navigate: tk.toolResult?.navigate || (tk.result ? "intake" : undefined), error: tk.error,
