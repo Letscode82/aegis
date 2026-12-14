@@ -4323,6 +4323,9 @@ model LegalTask {
   // list (ChatGPT/Claude-style). Nullable + additive — older rows and
   // non-answer tasks (filed tickets) simply have none and keep navigating.
   answerSnapshot String?  @db.Text
+  /// O3 — the ONE Legal run this step belongs to, so Recent groups a run
+  /// reliably (not by shared request text). Null for standalone tasks.
+  workflowRunId  String?
   createdAt      DateTime @default(now())
 
   session ConsoleSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

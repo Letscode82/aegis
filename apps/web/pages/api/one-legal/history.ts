@@ -38,7 +38,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         // OL-5: select answerSnapshot only to derive a `hasAnswer` flag — the
         // full body stays off the list (fetched on demand via /task) so the
         // list payload stays small.
-        select: { id: true, title: true, request: true, kind: true, toolId: true, status: true, resourceType: true, resourceId: true, resourceLabel: true, navigate: true, createdAt: true, answerSnapshot: true },
+        select: { id: true, title: true, request: true, kind: true, toolId: true, status: true, resourceType: true, resourceId: true, resourceLabel: true, navigate: true, workflowRunId: true, createdAt: true, answerSnapshot: true },
       });
       const tasks = rows.map(({ answerSnapshot, ...t }) => ({ ...t, hasAnswer: !!answerSnapshot }));
       return res.status(200).json({ ok: true, tasks });
