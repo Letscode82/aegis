@@ -16,6 +16,7 @@ import { assertAndAudit } from "../../../../lib/authz";
 import { callClaudeJSON } from "@aegis/ai";
 import { ensureServerClaudeTransport } from "@aegis/ai/server";
 import { prisma } from "@aegis/db";
+import { canAccessVault, accessibleVaultDocIds } from "../../../../lib/secure-vault";
 import { recordSpan } from "@aegis/observability";
 
 const MAX_DOCS = 12;
@@ -57,11 +58,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .slice(0, MAX_QUESTIONS);
     if (questions.length === 0) return res.status(400).json({ ok: false, error: "Add at least one question (column)." });
 
-    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true } });
+    const vault = await prisma.vault.findFirst({ where: { id: vaultId, organizationId: user.organizationId }, select: { id: true, isSecure: true } });
     if (!vault) return res.status(404).json({ ok: false, error: "Vault not found." });
 
+    // Secure room: enter only with graph access, and review only the documents
+    // THIS user is authorized to see (same ACL trim as the room's Q&A).
+    let docWhere: { organizationId: string; ownerType: "VAULT"; ownerId: string; id?: { in: string[] } } = { organizationId: user.organizationId, ownerType: "VAULT", ownerId: vaultId };
+    if (vault.isSecure) {
+      if (!(await canAccessVault(user.organizationId, user.id, vaultId))) return res.status(403).json({ ok: false, error: "You don't have access to this secure data room." });
+      const allIds = (await prisma.document.findMany({ where: { organizationId: user.organizationId, ownerType: "VAULT", ownerId: vaultId }, select: { id: true } })).map((d) => d.id);
+      const allowed = await accessibleVaultDocIds(user.organizationId, user.id, allIds);
+      docWhere = { ...docWhere, id: { in: allowed } };
+    }
+
     const docs = await prisma.document.findMany({
-      where: { organizationId: user.organizationId, ownerType: "VAULT", ownerId: vaultId },
+      where: docWhere,
       orderBy: { uploadedAt: "desc" },
       take: MAX_DOCS,
       select: { id: true, name: true, extractedText: true },

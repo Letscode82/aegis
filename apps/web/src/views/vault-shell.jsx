@@ -230,6 +230,22 @@ export function VaultShell() {
     }
   }, [reviewQ, selectedId]);
 
+  // Export the review grid as CSV (Harvey/Legora parity). RFC-4180 quoting.
+  const exportGridCsv = useCallback(() => {
+    if (!grid || !grid.rows || grid.rows.length === 0) return;
+    const esc = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const header = ["Document", ...(grid.columns || [])].map(esc).join(",");
+    const lines = grid.rows.map((row) => [row.name, ...(row.cells || [])].map(esc).join(","));
+    const csv = [header, ...lines].join("\r\n");
+    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = (detail?.vault?.name || "review").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "review";
+    a.href = url; a.download = `${slug}-review.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [grid, detail]);
+
   return (
     <div style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: 18, height: "100%", fontFamily: F, color: C.t1 }}>
       {/* Left: vault list + create */}
@@ -340,7 +356,11 @@ export function VaultShell() {
                     <span style={{ fontSize: 10.5, color: C.t4 }}>{reviewing ? "Reading every document…" : "columns = questions · rows = documents"}</span>
                   </div>
                   {grid && grid.rows.length > 0 && (
-                    <div style={{ marginTop: 12, overflowX: "auto" }}>
+                    <div style={{ marginTop: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+                        <button type="button" onClick={exportGridCsv} title="Download the review grid as CSV" style={{ background: "transparent", border: `1px solid ${C.em}`, color: C.em, borderRadius: 8, padding: "5px 11px", fontFamily: M, fontSize: 10, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer" }}>⤓ Export CSV</button>
+                      </div>
+                      <div style={{ overflowX: "auto" }}>
                       <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 11.5 }}>
                         <thead>
                           <tr>
@@ -361,6 +381,7 @@ export function VaultShell() {
                           ))}
                         </tbody>
                       </table>
+                      </div>
                       {grid.truncated && <div style={{ marginTop: 8, fontSize: 10.5, color: C.t4 }}>Showing {grid.shownDocs} of {grid.totalDocs} documents.</div>}
                     </div>
                   )}
