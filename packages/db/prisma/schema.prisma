@@ -4518,3 +4518,28 @@ model RelationTuple {
   @@index([organizationId, objectType, relation, subjectType, subjectId])
   @@index([organizationId, objectType, relation])
 }
+
+/// G1 — a user-authored ONE Legal workflow (a spine recipe built in-app). A
+/// trigger (keywords) fans out into an ordered list of governed-tool steps;
+/// each step runs through the same PENDING→APPROVED + chain-sealed gate as the
+/// code recipes, so authored workflows inherit the ladder, audit, deliverable
+/// and reopenable Recent automatically. Distinct from @aegis/workflow's
+/// WorkflowDefinition (the governance ladder); this is the front-door recipe.
+model OneLegalWorkflow {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  description     String?
+  /// Lowercased keyword phrases; a request matching any one triggers the plan.
+  triggerKeywords String[]
+  /// Ordered steps: [{ toolId, title, dependsOn }] — dependsOn is the 0-based
+  /// index of the earlier step whose produced resource targets this one.
+  stepsJson       Json     @default("[]")
+  isActive        Boolean  @default(true)
+  createdById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([organizationId, isActive])
+  @@index([organizationId, updatedAt])
+}

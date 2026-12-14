@@ -1003,6 +1003,32 @@ export function getTool(id: string): OneLegalTool<unknown> | undefined {
   return TOOLS[id];
 }
 
+/** G1 — the building blocks a user-authored workflow can compose. Wire-safe
+ *  metadata for every governed tool (no functions), so the Workflow Builder can
+ *  list steps and render their guided-input fields. */
+export interface ToolCatalogEntry {
+  id: string;
+  label: string;
+  kind: "write" | "read";
+  resourceType: string;
+  needsTarget: { kind: string; label: string } | null;
+  fields: Array<{ key: string; label: string; type: string; options?: string[]; required?: boolean }>;
+}
+export function toolCatalog(): ToolCatalogEntry[] {
+  return Object.values(TOOLS).map((t) => ({
+    id: t.id,
+    label: t.label,
+    kind: t.kind,
+    resourceType: t.resourceType,
+    needsTarget: t.needsTarget ? { kind: t.needsTarget.kind, label: t.needsTarget.label } : null,
+    fields: (t.fields ?? []).map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options, required: f.required })),
+  }));
+}
+/** The set of valid tool ids — used to validate an authored workflow's steps. */
+export function validToolIds(): Set<string> {
+  return new Set(Object.keys(TOOLS));
+}
+
 /** Deterministic tool selection from request text — conservative, so most
  *  requests fall through to the normal governed intake pipeline. */
 export function selectToolId(text: string): string | null {
