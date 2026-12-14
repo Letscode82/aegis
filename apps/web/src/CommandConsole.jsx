@@ -455,13 +455,18 @@ function CompoundCard({ turn, onOpenTicket, onOpenCockpit, onFollowUp, onApprove
 
             {task.error && <div style={{ marginTop: 8, color: C.rd, fontFamily: M, fontSize: 12, background: C.rdG, border: `1px solid ${C.rd}44`, borderRadius: 8, padding: "8px 10px" }}>⚠ {task.error}</div>}
             {task.toolResult && (
-              <div style={{ marginTop: 10, border: `1px solid ${C.br}`, borderRadius: 10, background: C.bg, padding: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 13, fontFamily: SR }}>Created {task.toolResult.resourceLabel}</span>
-                <span style={{ fontSize: 9, fontFamily: M, color: C.gn, border: `1px solid ${C.gn}`, borderRadius: 4, padding: "1px 7px", letterSpacing: 0.5, textTransform: "uppercase" }}>{task.toolResult.label}</span>
-                {task.toolResult.requestNumber && (
-                  <button type="button" onClick={() => onOpenTicket(task.toolResult.requestNumber)} title="Tracked in intake" style={{ ...ghostBtn, fontFamily: M, fontSize: 11 }}>{task.toolResult.requestNumber} ↗</button>
+              <div style={{ marginTop: 10, border: `1px solid ${C.br}`, borderRadius: 10, background: C.bg, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, fontFamily: SR }}>Created {task.toolResult.resourceLabel}</span>
+                  <span style={{ fontSize: 9, fontFamily: M, color: C.gn, border: `1px solid ${C.gn}`, borderRadius: 4, padding: "1px 7px", letterSpacing: 0.5, textTransform: "uppercase" }}>{task.toolResult.label}</span>
+                  {task.toolResult.requestNumber && (
+                    <button type="button" onClick={() => onOpenTicket(task.toolResult.requestNumber)} title="Tracked in intake" style={{ ...ghostBtn, fontFamily: M, fontSize: 11 }}>{task.toolResult.requestNumber} ↗</button>
+                  )}
+                  <button type="button" onClick={() => onOpenNav(task.toolResult.navigate, task.toolResult.navParams)} style={{ ...primaryBtn, marginLeft: "auto" }}>Open →</button>
+                </div>
+                {task.toolResult.detail && (
+                  <div style={{ fontSize: 11.5, color: C.t2, lineHeight: 1.45 }}>{task.toolResult.detail}</div>
                 )}
-                <button type="button" onClick={() => onOpenNav(task.toolResult.navigate)} style={{ ...primaryBtn, marginLeft: "auto" }}>Open →</button>
               </div>
             )}
             {task.result && <ResultCard result={task.result} onOpenTicket={onOpenTicket} onOpenCockpit={onOpenCockpit} onFollowUp={onFollowUp} />}
@@ -2464,11 +2469,20 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
 
   const focusComposer = useCallback(() => inputRef.current?.focus(), []);
   // Navigate to a module (used by tool results, e.g. "Open matter").
-  const goModule = useCallback((view) => {
+  // Known resource deep-link query keys a module reads on mount/popstate.
+  // We clear them on every navigation and re-apply only the ones this hop
+  // asked for, so a stale ?contract= from an earlier hop can't leak through.
+  const DEEP_LINK_KEYS = ["contract", "review", "invoice", "dsar", "incident"];
+  const goModule = useCallback((view, params) => {
     try {
       const u = new URL(window.location.href);
       u.searchParams.set("view", view);
+      for (const k of DEEP_LINK_KEYS) u.searchParams.delete(k);
+      if (params) for (const [k, v] of Object.entries(params)) { if (v != null) u.searchParams.set(k, String(v)); }
       window.history.replaceState({}, "", u);
+      // Modules read their deep-link params via a popstate listener; replaceState
+      // doesn't emit one, so nudge it so an already-mounted module re-reads.
+      window.dispatchEvent(new PopStateEvent("popstate"));
     } catch { /* URL API unavailable */ }
     if (onClose) onClose();
     if (onNavigate) onNavigate(view);

@@ -53,6 +53,7 @@ vi.mock("@aegis/db", () => ({
   },
   logAudit: logAuditMock,
   sha256Hex: (raw: string) => createHash("sha256").update(raw).digest("hex"),
+  resolveAppBaseUrl: () => "https://onelegal.si",
 }));
 
 const {

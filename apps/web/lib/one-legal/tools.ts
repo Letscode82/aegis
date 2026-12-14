@@ -36,7 +36,18 @@ import { createHash } from "crypto";
 import { assertAndAudit } from "../authz";
 
 export interface OneLegalUser { id: string; organizationId: string }
-export interface ToolResult { resourceId: string; resourceLabel: string; label: string; navigate: string }
+export interface ToolResult {
+  resourceId: string;
+  resourceLabel: string;
+  label: string;
+  navigate: string;
+  /** One-line human summary of what the step produced and what to do next —
+   *  shown on the ONE Legal result card (e.g. a review's verdict + counts). */
+  detail?: string;
+  /** Extra query params appended to the deep-link so "Open →" lands on the
+   *  exact resource (e.g. { contract: "<id>" }), not just the module list. */
+  navParams?: Record<string, string>;
+}
 /** Some tools act ON an existing resource (e.g. a legal hold needs a matter).
  *  When set, the console renders a picker of that kind before Approve, and
  *  passes the chosen id back as `targetId`. */
@@ -215,7 +226,7 @@ const contractDraft: OneLegalTool<ContractArgs> = {
       },
       { id: user.id, type: "USER" },
     );
-    return { resourceId: c.contractId, resourceLabel: c.title || c.contractId, label: `Contract · ${args.type}`, navigate: "contracts" };
+    return { resourceId: c.contractId, resourceLabel: c.title || c.contractId, label: `Contract · ${args.type}`, navigate: "contracts", navParams: { contract: c.contractId } };
   },
 };
 
@@ -238,7 +249,25 @@ const contractReviewStart: OneLegalTool<ContractTargetArgs> = {
   summary: () => "Grade every clause against the org playbook (AI, degrades to the deterministic engine) and surface off-market terms",
   run: async (args, user) => {
     const review = await startContractReview(user.organizationId, args.contractId, {}, { id: user.id, type: "USER" });
-    return { resourceId: args.contractId, resourceLabel: `Review ${review.id.slice(0, 8)}`, label: "Playbook review", navigate: "contracts" };
+    const s = review.summary;
+    const off = s ? s.escalate + s.missing : 0;
+    const fallback = s ? s.fallback : 0;
+    // "What changes do I need to make?" — the verdict + counts answer it on the
+    // card; the deep-link lands on the contract's graded-review panel where the
+    // off-market clauses and suggested redlines live.
+    const bits = [
+      off > 0 ? `${off} off-market / missing` : null,
+      fallback > 0 ? `${fallback} at fallback` : null,
+    ].filter(Boolean);
+    const detail = `${review.riskBand ?? "—"} risk · ${review.verdict ?? "graded against the playbook"}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+    return {
+      resourceId: args.contractId,
+      resourceLabel: `Review ${review.id.slice(0, 8)}`,
+      label: "Playbook review",
+      navigate: "contracts",
+      detail,
+      navParams: { contract: args.contractId },
+    };
   },
 };
 
@@ -252,8 +281,22 @@ const contractSubmitApproval: OneLegalTool<ContractTargetArgs> = {
   deriveArgs: (_text, targetId) => ({ contractId: targetId || "" }),
   summary: () => "Submit the contract into the governance approval ladder (NDA fast-track or the full commercial ladder) — moves it to IN_REVIEW",
   run: async (args, user) => {
-    await submitContractForApproval(user.organizationId, args.contractId, { id: user.id, type: "USER" });
-    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: "Approval ladder", navigate: "contracts" };
+    const sub = await submitContractForApproval(user.organizationId, args.contractId, { id: user.id, type: "USER" });
+    // Name the ladder that was started so the step reads as a decision, not a
+    // dead-end "done" (the smoke-test complaint). submitContractForApproval
+    // picks NDA fast-track vs the full commercial ladder by contract type; the
+    // returned state tells us how many stages it has and where it now sits.
+    const stageCount = sub.steps?.length ?? 0;
+    const currentStage = sub.currentStep?.name ?? null;
+    const ladderDesc = stageCount > 0 ? `${stageCount}-stage approval ladder` : "approval ladder";
+    return {
+      resourceId: args.contractId,
+      resourceLabel: ladderDesc,
+      label: "Approval ladder",
+      navigate: "contracts",
+      detail: `Routed into a ${ladderDesc}${currentStage ? `, now at "${currentStage}"` : ""} — status IN_REVIEW. Approve each stage in the contract's approval ladder.`,
+      navParams: { contract: args.contractId },
+    };
   },
 };
 
@@ -285,7 +328,14 @@ const contractSignRequest: OneLegalTool<SignArgs> = {
       { party: args.party, signerName: args.signerName, signerEmail: args.signerEmail || null },
       { id: user.id, type: "USER" },
     );
-    return { resourceId: args.contractId, resourceLabel: `Signing ${minted.requestId.slice(0, 8)}`, label: "E-signature", navigate: "contracts" };
+    return {
+      resourceId: args.contractId,
+      resourceLabel: `Signing ${minted.requestId.slice(0, 8)}`,
+      label: "E-signature",
+      navigate: "contracts",
+      detail: `E-signature link sent to ${args.signerName}${args.signerEmail ? ` (${args.signerEmail})` : ""}. Track delivery and completion in the contract's signing panel.`,
+      navParams: { contract: args.contractId },
+    };
   },
 };
 
@@ -602,7 +652,7 @@ const renewalDecision: OneLegalTool<RenewalDecisionArgs> = {
   summary: (args) => `Record the GC's explicit decision to ${RENEWAL_LABEL[args.decision]} — closes the auto-renewal trap and chain-seals it`,
   run: async (args, user) => {
     await recordRenewalDecision(user.organizationId, args.contractId, { decision: args.decision, reason: args.reason || undefined }, { id: user.id, type: "USER" });
-    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: `Renewal · ${args.decision}`, navigate: "contracts" };
+    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: `Renewal · ${args.decision}`, navigate: "contracts", navParams: { contract: args.contractId } };
   },
 };
 
@@ -619,7 +669,7 @@ const renewalNotice: OneLegalTool<ContractOnlyArgs> = {
   summary: () => "Record that the (non-)renewal notice was issued to the counterparty — defensible fact + closes the open notice obligation",
   run: async (args, user) => {
     await markRenewalNoticeSent(user.organizationId, args.contractId, { id: user.id, type: "USER" });
-    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: "Renewal notice", navigate: "contracts" };
+    return { resourceId: args.contractId, resourceLabel: args.contractId.slice(0, 8), label: "Renewal notice", navigate: "contracts", navParams: { contract: args.contractId } };
   },
 };
 
