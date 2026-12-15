@@ -1337,7 +1337,7 @@ function RunGroupRow({ group, onNavigate, onReopenRun }) {
         </span>
       </button>
       {onReopenRun && group.request && (
-        <button type="button" onClick={() => onReopenRun(group.request)} title="Reopen the full plan in the ONE Legal window to continue it" style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", background: "transparent", border: "none", borderTop: `1px solid ${C.br}`, color: C.em, fontFamily: M, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer" }}>
+        <button type="button" onClick={() => onReopenRun(group)} title="Reopen the full plan in the ONE Legal window to continue it — completed steps stay done" style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", background: "transparent", border: "none", borderTop: `1px solid ${C.br}`, color: C.em, fontFamily: M, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", cursor: "pointer" }}>
           <span aria-hidden="true">⟲</span> Reopen workflow in ONE Legal
         </button>
       )}
@@ -1760,6 +1760,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     // Independent (non-tool) tasks run in PARALLEL (Cowork-style sub-agents);
     // tool tasks wait for the human Approve keystroke.
     await Promise.all(tasks.map(async (task) => {
+      // Reopened runs pass already-completed steps — never re-arm or re-run them.
+      if (task.state === "done" || task.toolResult || task.result || task.error) return;
       if (task.tool) { patchTask(turnId, task.id, { state: "awaiting" }); return; }
       patchTask(turnId, task.id, { state: "running" });
       await execRequest(task.request, sinkTask(turnId, task.id));
@@ -2266,6 +2268,49 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
     setTurns((ts) => [...ts, { id, kind: "compound", request: text, tasks: taskObjs, planLabel, workflowRunId }]);
     runCompound(id, taskObjs);
   }, [fileRequest, runCompound, planViaRun]);
+
+  // Reopen a workflow run from Recent (F4): rebuild the plan, then overlay the
+  // persisted per-step outcomes so completed steps render done + deep-linked and
+  // only the genuinely-pending steps are actionable — continuing the SAME run
+  // (its workflowRunId) instead of starting a fresh plan where nothing is done.
+  const reopenRun = useCallback(async (group) => {
+    const request = (group?.request || "").trim();
+    if (!request) return;
+    // Recorded steps, chronological (history comes newest-first).
+    const recs = [...(group.items || [])].reverse();
+    const runId = (group.items || []).map((h) => h.workflowRunId).find(Boolean) || null;
+    // Derive the plan the same way a fresh run does.
+    let planned = await planViaRun(request);
+    let tasks = planned?.tasks || null;
+    if (!tasks || tasks.length < 1) {
+      try {
+        const r = await fetch("/api/one-legal/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: request }) });
+        const d = await r.json();
+        if (r.ok && d.ok && Array.isArray(d.tasks) && d.tasks.length >= 1) { tasks = d.tasks; planned = d; }
+      } catch { /* planner unavailable */ }
+    }
+    if (!tasks || tasks.length < 1) { planAndRun(request); return; } // nothing to rehydrate onto
+    const id = ++TURN_SEQ;
+    const consumed = new Array(recs.length).fill(false);
+    const taskObjs = tasks.slice(0, 5).map((tk, i) => {
+      const base = { id: `${id}-${i}`, title: tk.title || `Task ${i + 1}`, request: tk.request || request, tool: tk.tool || null, dependsOn: typeof tk.dependsOn === "number" ? tk.dependsOn : null, steps: baseSteps(), result: null, toolResult: null, error: null, state: "pending" };
+      const toolId = tk.tool?.id || null;
+      if (!toolId) return base;
+      // Match the next unconsumed recorded step with the same tool (in order).
+      const ri = recs.findIndex((h, j) => !consumed[j] && h.toolId === toolId);
+      if (ri === -1) return base; // never ran → stays actionable
+      consumed[ri] = true;
+      const h = recs[ri];
+      if (h.status === "error") return base; // previously failed → let the user re-run it
+      // Rehydrate the outcome. toolResult is what makes the step render "done"
+      // and unblocks the next dependent step (its chained.ready reads dep.toolResult).
+      // Sub-steps are marked done so a completed step doesn't show pending rows.
+      return { ...base, state: "done", steps: baseSteps().map((s) => ({ ...s, state: "done" })), toolResult: { resourceId: h.resourceId, resourceLabel: h.resourceLabel, label: h.resourceType || "Done", navigate: h.navigate, navParams: navParamsForHistory(h) } };
+    });
+    const workflowRunId = runId || ((typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : `wf-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    setTurns((ts) => [...ts, { id, kind: "compound", request, tasks: taskObjs, planLabel: planned?.label || null, workflowRunId }]);
+    runCompound(id, taskObjs);
+  }, [planViaRun, planAndRun, runCompound]);
 
   // Route a submission by intent. Phase 7 — the hybrid Assistance/Tracked model:
   //  • Assistance (quick draft): the "Quick draft" affordance (opts.mode="assist")
@@ -2829,7 +2874,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
         </>
       )}
         </div>
-        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onReopen={reopenTask} onReopenRun={planAndRun} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
+        {embedded && wide && <WorkspaceRail turns={turns} onOpenTicket={goIntake} onNavigate={goModule} history={history} onReopen={reopenTask} onReopenRun={reopenRun} historyScope={historyScope} onHistoryScope={setHistoryScope} />}
       </div>
     </div>
   );
