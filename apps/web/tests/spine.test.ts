@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectSpine, detectSpineRecipe, SPINE_RECIPES } from "../lib/one-legal/spine";
+import { detectSpine, detectSpineRecipe, SPINE_RECIPES, listSpineRecipes } from "../lib/one-legal/spine";
 import { contractCreationType } from "../lib/one-legal/creation-routing";
 
 // The governed tool ids registered in lib/one-legal/tools.ts. Kept as a static
@@ -252,5 +252,22 @@ describe("ONE Legal spine recipes", () => {
 
   it("the regulatory route carries the recipe label through detectSpine", () => {
     expect(detectSpineRecipe("GST show-cause notice received")?.label).toMatch(/regulatory|tax/i);
+  });
+
+  it("listSpineRecipes exposes a serializable, forkable catalog of every recipe", () => {
+    const cat = listSpineRecipes();
+    expect(cat.length).toBe(SPINE_RECIPES.length);
+    for (const r of cat) {
+      expect(typeof r.key).toBe("string");
+      expect(typeof r.label).toBe("string");
+      expect(r.steps.length).toBeGreaterThanOrEqual(1);
+      r.steps.forEach((s, i) => {
+        expect(KNOWN_TOOL_IDS.has(s.toolId), `${r.key} → ${s.toolId}`).toBe(true);
+        expect(typeof s.title).toBe("string");
+        if (s.dependsOn !== null) { expect(s.dependsOn).toBeGreaterThanOrEqual(0); expect(s.dependsOn).toBeLessThan(i); }
+      });
+      // No RegExp or function leaked into the serialized shape.
+      expect(JSON.parse(JSON.stringify(r))).toEqual(r);
+    }
   });
 });

@@ -20,6 +20,8 @@ export function WorkflowBuilderShell() {
   const [workflows, setWorkflows] = useState([]);
   const [catalog, setCatalog] = useState([]);
   const [templates, setTemplates] = useState([]);
+  const [builtins, setBuiltins] = useState([]);
+  const [openBuiltin, setOpenBuiltin] = useState(null); // key of expanded built-in
   const [form, setForm] = useState(null); // null = nothing selected
   const [kw, setKw] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,15 +29,17 @@ export function WorkflowBuilderShell() {
 
   const load = useCallback(async () => {
     try {
-      const [w, c, t] = await Promise.all([
+      const [w, c, t, b] = await Promise.all([
         fetch("/api/one-legal/workflows").then((r) => r.json()),
         fetch("/api/one-legal/tools-catalog").then((r) => r.json()),
         fetch("/api/one-legal/workflow-templates").then((r) => r.json()),
+        fetch("/api/one-legal/spine-recipes").then((r) => r.json()),
       ]);
       if (w.ok) setWorkflows(w.workflows);
       if (w.ok === false) setError(w.error);
       if (c.ok) setCatalog(c.tools);
       if (t.ok) setTemplates(t.templates);
+      if (b.ok) setBuiltins(b.recipes);
     } catch { setError("Could not load the Workflow Builder."); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -45,6 +49,17 @@ export function WorkflowBuilderShell() {
     const t = templates.find((x) => x.key === key);
     if (!t) return;
     setForm({ id: null, name: t.name, description: t.description, triggerKeywords: [...t.triggerKeywords], steps: t.steps.map((s) => ({ toolId: s.toolId, title: s.title, dependsOn: s.dependsOn ?? null })), isActive: true });
+    setError(null);
+  };
+
+  // Fork a built-in recipe into a new editable draft — so a GC extends what
+  // already ships instead of rebuilding it. Trigger phrases start empty on
+  // purpose: the author picks a distinct phrase so the fork doesn't shadow the
+  // built-in (which keeps firing automatically on its own trigger).
+  const duplicateBuiltin = (key) => {
+    const r = builtins.find((x) => x.key === key);
+    if (!r) return;
+    setForm({ id: null, name: `Copy of ${r.label}`, description: `Customized from the built-in "${r.label}" workflow.`, triggerKeywords: [], steps: r.steps.map((s) => ({ toolId: s.toolId, title: s.title, dependsOn: s.dependsOn ?? null })), isActive: true });
     setError(null);
   };
 
@@ -83,7 +98,8 @@ export function WorkflowBuilderShell() {
   return (
     <div style={{ fontFamily: F, color: C.t1 }}>
       <div style={{ fontFamily: SR, fontSize: 22, marginBottom: 2 }}>Workflow Builder</div>
-      <div style={{ fontSize: 12.5, color: C.t3, marginBottom: 16 }}>Compose a governed ONE Legal workflow from the available actions. A request matching one of its trigger phrases fans out into these steps — each still human-approved and chain-sealed.</div>
+      <div style={{ fontSize: 12.5, color: C.t3, marginBottom: 6 }}>Compose a governed ONE Legal workflow from the available actions. A request matching one of its trigger phrases fans out into these steps — each still human-approved and chain-sealed.</div>
+      <div style={{ fontSize: 11.5, color: C.t4, marginBottom: 16, lineHeight: 1.5 }}>This builds <strong style={{ color: C.t3 }}>what gets done</strong> (the actions a request runs). It&rsquo;s distinct from a governance ladder under <em>Intake → Workflows</em>, which defines <strong style={{ color: C.t3 }}>how a request is approved</strong> (the sign-off stages). A workflow step that routes for approval hands off to a ladder.</div>
       {error && <div style={{ color: C.rd, fontFamily: M, fontSize: 11.5, background: C.rdG, border: `1px solid ${C.rd}44`, borderRadius: 8, padding: "8px 10px", marginBottom: 12 }}>⚠ {error}</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: 18 }}>
@@ -104,6 +120,41 @@ export function WorkflowBuilderShell() {
               <div style={{ fontSize: 10, fontFamily: M, color: C.t4, marginTop: 2 }}>{w.steps.length} step{w.steps.length === 1 ? "" : "s"} · {w.triggerKeywords.length} trigger{w.triggerKeywords.length === 1 ? "" : "s"}</div>
             </button>
           ))}
+
+          {/* Built-in workflows — what already ships with ONE Legal and fires
+              automatically on a matching request. Read-only, so a GC sees
+              what's there instead of recreating it; Duplicate forks one into an
+              editable draft. */}
+          {builtins.length > 0 && (
+            <div style={{ marginTop: 18, borderTop: `1px solid ${C.br}`, paddingTop: 14 }}>
+              <div style={{ fontSize: 9, fontFamily: M, color: C.t3, letterSpacing: 1.2, textTransform: "uppercase", marginBottom: 2 }}>Built-in workflows · {builtins.length}</div>
+              <div style={{ fontSize: 10.5, color: C.t4, marginBottom: 10, lineHeight: 1.5 }}>Ship with ONE Legal — these run automatically when a request matches. No need to rebuild them.</div>
+              {builtins.map((r) => {
+                const open = openBuiltin === r.key;
+                return (
+                  <div key={r.key} style={{ marginBottom: 6, border: `1px solid ${C.br}`, borderRadius: 10, overflow: "hidden" }}>
+                    <button type="button" onClick={() => setOpenBuiltin(open ? null : r.key)} aria-expanded={open} style={{ width: "100%", textAlign: "left", background: open ? C.s1 : "transparent", border: "none", padding: "8px 11px", cursor: "pointer" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ fontSize: 9, width: 10, flexShrink: 0, transition: "transform .12s", transform: open ? "rotate(90deg)" : "none", color: C.t4 }} aria-hidden="true">▸</span>
+                        <span style={{ fontSize: 12.5, fontWeight: 600, color: C.t1, flex: 1, minWidth: 0 }}>{r.label}</span>
+                      </div>
+                      <div style={{ fontSize: 10, fontFamily: M, color: C.t4, marginTop: 2, paddingLeft: 16 }}>{r.steps.length} step{r.steps.length === 1 ? "" : "s"} · runs automatically</div>
+                    </button>
+                    {open && (
+                      <div style={{ padding: "4px 11px 11px 27px", background: C.s1 }}>
+                        <ol style={{ margin: "4px 0 10px", paddingLeft: 16 }}>
+                          {r.steps.map((s, i) => (
+                            <li key={i} style={{ fontSize: 11.5, color: C.t2, marginBottom: 3 }}>{s.title}{s.dependsOn != null && <span style={{ color: C.t4 }}> · targets step {s.dependsOn + 1}</span>}</li>
+                          ))}
+                        </ol>
+                        <button type="button" onClick={() => duplicateBuiltin(r.key)} style={{ ...ghost, fontSize: 9.5 }}>Duplicate to customize →</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right — editor */}

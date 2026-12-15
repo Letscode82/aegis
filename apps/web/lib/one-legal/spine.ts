@@ -259,6 +259,19 @@ export const SPINE_RECIPES: SpineRecipe[] = [
  * Returns the governed spine for the first matching recipe, or null when the
  * request matches none (so the caller uses the normal AI task planner).
  */
+/** Read-only catalog of the built-in recipes for the Workflow Builder's
+ *  "Built-in workflows" section — so a GC sees what already ships (and runs
+ *  automatically on a matching request) instead of rebuilding it. Strips the
+ *  trigger regex and per-step request text; keeps what's needed to show the
+ *  shape and to fork a recipe into an editable OneLegalWorkflow. */
+export function listSpineRecipes(): { key: string; label: string; steps: { toolId: string; title: string; dependsOn: number | null }[] }[] {
+  return SPINE_RECIPES.map((r) => ({
+    key: r.key,
+    label: r.label,
+    steps: r.build("").map((s) => ({ toolId: s.toolId, title: s.title, dependsOn: s.dependsOn })),
+  }));
+}
+
 export function detectSpine(text: string): SpineStep[] | null {
   const recipe = detectSpineRecipe(text);
   return recipe ? recipe.build((text || "").replace(/\s+/g, " ").trim()) : null;
