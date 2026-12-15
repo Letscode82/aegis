@@ -1541,7 +1541,7 @@ function WorkspaceRail({ turns, onOpenTicket, onNavigate, history, onReopen, onR
         )}
         {(!history || history.length === 0)
           ? <div style={{ fontSize: 12, color: C.t4 }}>{historyScope === "mine" ? "No activity yet across your sessions." : "Nothing in this session yet."}</div>
-          : groupRecentRuns(history.slice(0, historyScope === "mine" ? 20 : 8)).map((g, gi) => {
+          : groupRecentRuns(history).slice(0, historyScope === "mine" ? 20 : 8).map((g, gi) => {
             // A workflow run (2+ steps sharing one request) renders as an
             // expandable group — the request, the steps, and each outcome.
             if (g.items.length > 1) return <RunGroupRow key={`run-${gi}`} group={g} onNavigate={onNavigate} onReopenRun={onReopenRun} />;
