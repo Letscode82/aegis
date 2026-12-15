@@ -168,6 +168,11 @@ let TURN_SEQ = 0;
 // module and come back" return to the exact same state. Single answer/review
 // turns are not persisted: they're cheap to re-ask and carry transient state.
 const TURNS_KEY = "aegis:onelegal:turns:v1";
+// In-app navigation (ONE Legal → another module → back) is React view-switching,
+// not a page reload, so a module-scoped variable survives the console's remount
+// directly — the reliable path, with no serialization that can silently fail.
+// sessionStorage is a best-effort backup that also survives a full tab reload.
+let LIVE_WORKFLOW_TURNS = [];
 function sanitizeTurnForStore(turn) {
   if (!turn || turn.kind !== "compound") return null;
   const tasks = (turn.tasks || []).map((tk) => {
@@ -184,24 +189,36 @@ function sanitizeTurnForStore(turn) {
   return { ...turn, tasks };
 }
 function loadStoredTurns() {
+  // Primary: the in-memory store (survives in-app remount with no serialization).
+  if (LIVE_WORKFLOW_TURNS.length) {
+    const turns = LIVE_WORKFLOW_TURNS.map(sanitizeTurnForStore).filter(Boolean);
+    if (turns.length) return turns;
+  }
+  // Backup: sessionStorage (survives a full tab reload, where the module resets).
   try {
     const raw = sessionStorage.getItem(TURNS_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
     const turns = arr.map(sanitizeTurnForStore).filter(Boolean);
-    // Keep the module turn counter ahead of any restored id (survives a reload,
-    // where TURN_SEQ resets to 0) so new turns never collide with restored ones.
+    // Keep the module turn counter ahead of any restored id (a reload resets
+    // TURN_SEQ to 0) so new turns never collide with restored ones.
     for (const t of turns) if (typeof t.id === "number" && t.id > TURN_SEQ) TURN_SEQ = t.id;
     return turns;
   } catch { return []; }
 }
 function saveStoredTurns(turns) {
+  const keep = (turns || []).filter((t) => t.kind === "compound");
+  LIVE_WORKFLOW_TURNS = keep; // actual objects — no serialization risk
   try {
-    const keep = (turns || []).filter((t) => t.kind === "compound").map(sanitizeTurnForStore).filter(Boolean);
-    if (keep.length) sessionStorage.setItem(TURNS_KEY, JSON.stringify(keep));
+    const safe = keep.map(sanitizeTurnForStore).filter(Boolean);
+    if (safe.length) sessionStorage.setItem(TURNS_KEY, JSON.stringify(safe));
     else sessionStorage.removeItem(TURNS_KEY);
-  } catch { /* storage blocked / full — persistence is best-effort */ }
+  } catch { /* storage blocked / unserializable — the in-memory store still works */ }
+}
+function clearStoredTurns() {
+  LIVE_WORKFLOW_TURNS = [];
+  try { sessionStorage.removeItem(TURNS_KEY); } catch { /* best-effort */ }
 }
 
 // Example prompts for the empty landing — one-click starts across the modules.
@@ -2484,7 +2501,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // navigating away. Persisted history stays in the rail for reopening.
   const newChat = useCallback(() => {
     setTurns([]);
-    try { sessionStorage.removeItem(TURNS_KEY); } catch { /* best-effort */ }
+    clearStoredTurns();
     setInput("");
     setStagedDoc(null);
     activeDocRef.current = null;
