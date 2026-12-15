@@ -160,6 +160,50 @@ function Markdown({ text, style }) {
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 let TURN_SEQ = 0;
 
+// Persist the active ONE Legal workflow across in-app navigation. The embedded
+// console unmounts when the user visits another module (e.g. clicking "Open →"
+// into Contracts to check a resource), which dropped the live run and forced a
+// flaky rebuild from Recent. Snapshotting the compound (workflow) turns to
+// sessionStorage — tab-scoped, never leaves the browser — lets "pop into a
+// module and come back" return to the exact same state. Single answer/review
+// turns are not persisted: they're cheap to re-ask and carry transient state.
+const TURNS_KEY = "aegis:onelegal:turns:v1";
+function sanitizeTurnForStore(turn) {
+  if (!turn || turn.kind !== "compound") return null;
+  const tasks = (turn.tasks || []).map((tk) => {
+    const terminal = tk.state === "done" || tk.toolResult || tk.result || tk.error;
+    // No step comes back stuck on a spinner.
+    const steps = (tk.steps || []).map((s) => ({ ...s, state: s.state === "active" ? (terminal ? "done" : "pending") : s.state }));
+    let state = tk.state;
+    // A step mid-execution when the user navigated away: a governed tool step
+    // returns to "awaiting" (re-approvable — a fresh AgentDecision, still
+    // chain-sealed, so governance holds); a non-tool step is treated as done.
+    if (state === "running") state = terminal ? "done" : (tk.tool ? "awaiting" : "done");
+    return { ...tk, state, steps };
+  });
+  return { ...turn, tasks };
+}
+function loadStoredTurns() {
+  try {
+    const raw = sessionStorage.getItem(TURNS_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const turns = arr.map(sanitizeTurnForStore).filter(Boolean);
+    // Keep the module turn counter ahead of any restored id (survives a reload,
+    // where TURN_SEQ resets to 0) so new turns never collide with restored ones.
+    for (const t of turns) if (typeof t.id === "number" && t.id > TURN_SEQ) TURN_SEQ = t.id;
+    return turns;
+  } catch { return []; }
+}
+function saveStoredTurns(turns) {
+  try {
+    const keep = (turns || []).filter((t) => t.kind === "compound").map(sanitizeTurnForStore).filter(Boolean);
+    if (keep.length) sessionStorage.setItem(TURNS_KEY, JSON.stringify(keep));
+    else sessionStorage.removeItem(TURNS_KEY);
+  } catch { /* storage blocked / full — persistence is best-effort */ }
+}
+
 // Example prompts for the empty landing — one-click starts across the modules.
 const EXAMPLES = [
   { icon: "✎", text: "Create a mutual NDA for Acme Corp" },
@@ -1582,7 +1626,9 @@ function ClarifyCard({ turn, onFile }) {
 
 export function CommandConsole({ open, embedded, initialText, onClose, onNavigate }) {
   const toast = useToast();
-  const [turns, setTurns] = useState([]);
+  // Restore any in-progress workflow (embedded full-page only) so navigating to
+  // another module and back doesn't drop the live run.
+  const [turns, setTurns] = useState(() => (embedded ? loadStoredTurns() : []));
   const [input, setInput] = useState("");
   const [me, setMe] = useState(null);
   const [sessionId, setSessionId] = useState(null);
@@ -1634,6 +1680,9 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // next question, the way Cowork / a chat thread carries its own history.
   const turnsRef = useRef([]);
   useEffect(() => { turnsRef.current = turns; }, [turns]);
+  // Snapshot the active workflow on every change so a remount (navigating to
+  // another module and back) restores it. Embedded full-page only.
+  useEffect(() => { if (embedded) saveStoredTurns(turns); }, [turns, embedded]);
 
   const isOpen = embedded || open;
   const wide = useWide(1080);
@@ -2435,6 +2484,7 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
   // navigating away. Persisted history stays in the rail for reopening.
   const newChat = useCallback(() => {
     setTurns([]);
+    try { sessionStorage.removeItem(TURNS_KEY); } catch { /* best-effort */ }
     setInput("");
     setStagedDoc(null);
     activeDocRef.current = null;
@@ -2453,7 +2503,8 @@ export function CommandConsole({ open, embedded, initialText, onClose, onNavigat
 
   // Auto-run a seeded request once when opened from the omnibox.
   useEffect(() => {
-    if (isOpen && initialText && !startedRef.current) {
+    // Don't seed over a restored workflow (navigated back into an in-progress run).
+    if (isOpen && initialText && !startedRef.current && turnsRef.current.length === 0) {
       startedRef.current = true;
       startTurn(initialText);
     }
