@@ -34,7 +34,7 @@ import { runAndPersistReview, approveInvoice } from "@aegis/spend";
 import { persistReviewSet } from "@aegis/review";
 import { prisma, logAudit, ReviewSetOrigin, DocumentOwnerType } from "@aegis/db";
 import { screenTrademark } from "@aegis/intake/trademark";
-import { recordGovernedActionTicket } from "@aegis/intake/governed";
+import { recordGovernedActionTicket, findCompletedWorkflowStep } from "@aegis/intake/governed";
 import { screenAgainstSanctions } from "@aegis/intake/sanctions";
 import { createHash } from "crypto";
 import { assertAndAudit } from "../authz";
@@ -1270,6 +1270,32 @@ export async function executeGovernedTool(
   const args = tool.deriveArgs(text, targetId, input.values);
   const argsSummary = tool.summary(args);
 
+  // Phase 0 — server-side idempotency. If this exact workflow step (runId +
+  // stepIndex) already executed, replay its recorded outcome instead of running
+  // the mutation again. This makes a re-approved step a no-op at the source, so
+  // a flaky/duplicated client approval can never create a second contract,
+  // review, hold, etc. Best-effort: on any lookup error, fall through to execute.
+  if (input.workflow && input.workflow.runId) {
+    try {
+      const prior = await findCompletedWorkflowStep(user.organizationId, input.workflow.runId, input.workflow.stepIndex);
+      if (prior && prior.toolId === tool.id) {
+        return {
+          resourceId: prior.resourceId,
+          resourceLabel: prior.resourceLabel,
+          label: prior.badge || prior.resourceType || "Done",
+          navigate: prior.navigate,
+          detail: "Already completed in this run — not re-run.",
+          ...(prior.navigate === "contracts" && prior.resourceId ? { navParams: { contract: prior.resourceId } } : {}),
+          ...(prior.deliverable ? { deliverable: { title: prior.deliverable.title, markdown: "", documentId: prior.deliverable.documentId ?? undefined } } : {}),
+          argsSummary,
+          decisionId: null,
+          auditLogId: null,
+          requestNumber: prior.ticketId,
+        };
+      }
+    } catch { /* idempotency check is best-effort — fall through to normal execution */ }
+  }
+
   // Phase 1 — PENDING proposal, recorded before any mutation. The resource it
   // governs doesn't exist yet, so `resourceId` is filled in phase 4.
   let decisionId: string | null = null;
@@ -1361,6 +1387,7 @@ export async function executeGovernedTool(
           id: result.resourceId,
           label: result.resourceLabel,
           navigate: result.navigate,
+          badge: result.label,
         },
         deliverable: result.deliverable
           ? { documentId: result.deliverable.documentId ?? null, title: result.deliverable.title }

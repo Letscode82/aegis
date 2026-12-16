@@ -43,8 +43,9 @@ export interface GovernedActionTicketInput {
   tool: { id: string; label: string };
   /** The free-text request the action was derived from. */
   requestText: string;
-  /** The resource the governed action produced / acted on. */
-  resource: { type: string; id: string; label: string; navigate: string };
+  /** The resource the governed action produced / acted on. `badge` is the
+   *  short kind label (e.g. "Contract · NDA") shown on the result card. */
+  resource: { type: string; id: string; label: string; navigate: string; badge?: string };
   /** A finished work product the step produced (e.g. a clearance memo saved as
    *  a Document). Recorded on the ticket so the deliverable is findable from the
    *  Intake REQ after the workflow — the request's durable home. */
@@ -94,6 +95,22 @@ const TOOL_TYPE_LABEL: Readonly<Record<string, string>> = Object.freeze({
  * WorkflowLadderCard's `RESOURCE_LADDER_ENTITY` on the client.
  */
 const RESOURCE_OWNS_MODULE_LADDER: ReadonlySet<string> = new Set(["Contract", "ContractReview"]);
+
+/** Per-step outcome snapshot stored on the run's ticket (aiTriageJson.steps),
+ *  keyed by stepIndex. It is the record `findCompletedWorkflowStep` reads so a
+ *  re-approved step is replayed instead of re-executed (server-side idempotency).
+ */
+function stepSnapshot(input: GovernedActionTicketInput) {
+  return {
+    toolId: input.tool.id,
+    resourceType: input.resource.type,
+    resourceId: input.resource.id,
+    resourceLabel: input.resource.label,
+    navigate: input.resource.navigate,
+    badge: input.resource.badge ?? null,
+    deliverable: input.deliverable ?? null,
+  };
+}
 
 function ladderFromPlan(labels: string[] | undefined, stepIndex: number) {
   const steps = (Array.isArray(labels) ? labels : [])
@@ -146,6 +163,8 @@ export async function recordGovernedActionTicket(
           aiTriageJson: {
             ...prevTriage,
             lastStep: { toolId: input.tool.id, resourceType: input.resource.type, resourceId: input.resource.id, resourceLabel: input.resource.label },
+            // Per-step outcome map for idempotent replay (findCompletedWorkflowStep).
+            steps: { ...((prevTriage.steps as Record<string, unknown>) || {}), [String(input.workflow?.stepIndex ?? 0)]: stepSnapshot(input) },
             // A later step produced the run's deliverable — surface it on the REQ.
             ...(input.deliverable ? { deliverable: input.deliverable } : {}),
           } as never,
@@ -196,7 +215,7 @@ export async function recordGovernedActionTicket(
           resourceId: input.resource.id,
           resourceLabel: input.resource.label,
           navigate: input.resource.navigate,
-          ...(runId ? { workflowRunId: runId } : {}),
+          ...(runId ? { workflowRunId: runId, steps: { [String(input.workflow?.stepIndex ?? 0)]: stepSnapshot(input) } } : {}),
           ...(input.deliverable ? { deliverable: input.deliverable } : {}),
         } as never,
         workflowJson: (runId
@@ -274,4 +293,50 @@ export async function recordGovernedActionTicket(
   } catch { /* ladder is best-effort — never blocks the governed action */ }
 
   return { ticketId };
+}
+
+/** A workflow step's recorded outcome, for idempotent replay. */
+export interface CompletedWorkflowStep {
+  ticketId: string;
+  toolId: string;
+  resourceType: string;
+  resourceId: string;
+  resourceLabel: string;
+  navigate: string;
+  badge: string | null;
+  deliverable: { documentId: string | null; title: string } | null;
+}
+
+/**
+ * Server-side idempotency: has step `stepIndex` of workflow run `runId` already
+ * executed? Returns its recorded outcome (so the caller replays it instead of
+ * re-running the mutation), or null. Reads the run's consolidated tracking
+ * ticket (aiTriageJson.steps), written by recordGovernedActionTicket. This is
+ * what stops a re-approved step from creating a duplicate contract/review/etc.
+ */
+export async function findCompletedWorkflowStep(
+  organizationId: string,
+  runId: string,
+  stepIndex: number,
+): Promise<CompletedWorkflowStep | null> {
+  if (!runId) return null;
+  const ticket = await prisma.intakeTicket.findFirst({
+    where: { organizationId, aiTriageJson: { path: ["workflowRunId"], equals: runId } },
+    select: { id: true, aiTriageJson: true },
+  });
+  if (!ticket) return null;
+  const triage = (ticket.aiTriageJson as Record<string, unknown>) || {};
+  const steps = (triage.steps as Record<string, unknown>) || {};
+  const snap = steps[String(stepIndex)] as Record<string, unknown> | undefined;
+  if (!snap || typeof snap !== "object" || typeof snap.resourceId !== "string" || typeof snap.toolId !== "string") return null;
+  return {
+    ticketId: ticket.id,
+    toolId: snap.toolId,
+    resourceType: typeof snap.resourceType === "string" ? snap.resourceType : "",
+    resourceId: snap.resourceId,
+    resourceLabel: typeof snap.resourceLabel === "string" ? snap.resourceLabel : snap.resourceId,
+    navigate: typeof snap.navigate === "string" ? snap.navigate : "",
+    badge: typeof snap.badge === "string" ? snap.badge : null,
+    deliverable: snap.deliverable && typeof snap.deliverable === "object" ? (snap.deliverable as { documentId: string | null; title: string }) : null,
+  };
 }
