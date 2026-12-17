@@ -302,11 +302,27 @@ Request: {{ticket.desc}}
 
 Recommend the single next action in plain language, concise, citing the knowledge above where relevant. A human reviewer approves or rejects your recommendation before anything happens.`;
 
+/** AG2 — an AI-authored agent spec (from a natural-language description), used
+ *  to seed a new agent. Generated outside the store (preview.ts, via @aegis/ai)
+ *  so the store stays AI-free; this is just the plain data shape it accepts. */
+export interface AuthoredAgentSpecInput {
+  name?: string;
+  shortName?: string | null;
+  icon?: string | null;
+  description?: string;
+  routing?: { matchKeyword?: string[]; matchType?: string[]; matchCategory?: string[] };
+  systemTemplate?: string;
+  risks?: string[];
+  knowledge?: { title: string; body: string }[];
+}
+
 export interface CreateAgentInput {
   /** Display name for the new agent. */
   name: string;
   /** When set, deep-clone this existing agent's current document. */
   cloneFromKey?: string | null;
+  /** When set (and not cloning), seed the new agent from this AI-authored spec. */
+  authored?: AuthoredAgentSpecInput | null;
 }
 
 /**
@@ -344,6 +360,39 @@ export async function createAgentDefinition(
       agent: { ...copy.agent, key: agentKey, name, executionMode: "okf", productionReady: false },
       // Re-key packs so they don't collide with the source's (unique per org).
       knowledge: copy.knowledge.map((p, i) => ({ ...p, key: `${agentKey}-pack-${i + 1}` })),
+    });
+  } else if (input.authored) {
+    // AG2 — seed from an AI-authored spec. Routing is suggested but the agent
+    // stays productionReady:false until the author reviews + marks it ready.
+    const au = input.authored;
+    doc = normalizeDocument({
+      okfVersion: 1,
+      agent: {
+        key: agentKey,
+        name,
+        shortName: au.shortName ?? null,
+        icon: au.icon ?? "✦",
+        description: au.description || "Custom agent authored from a description.",
+        enabled: true,
+        productionReady: false,
+        executionMode: "okf",
+        routing: {
+          matchKeyword: Array.isArray(au.routing?.matchKeyword) ? au.routing!.matchKeyword : [],
+          matchType: Array.isArray(au.routing?.matchType) ? au.routing!.matchType : [],
+          matchCategory: Array.isArray(au.routing?.matchCategory) ? au.routing!.matchCategory : [],
+        },
+        prompt: { mode: "text", systemTemplate: au.systemTemplate || DEFAULT_SYSTEM_TEMPLATE },
+        risks: Array.isArray(au.risks) ? au.risks : [],
+      },
+      knowledge: Array.isArray(au.knowledge) && au.knowledge.length
+        ? [{
+            key: `${agentKey}-pack-1`,
+            name: "Authored knowledge",
+            kind: "RULE",
+            items: au.knowledge.map((k, i) => ({ code: `AUTH.${String(i + 1).padStart(3, "0")}`, kind: "RULE", title: k.title, bodyMarkdown: k.body, data: {}, cohortTags: [], sortOrder: i })),
+            cohorts: [],
+          }]
+        : [],
     });
   } else {
     doc = normalizeDocument({

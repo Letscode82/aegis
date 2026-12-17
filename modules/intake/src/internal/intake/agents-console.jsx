@@ -45,12 +45,19 @@ export function AgentsConsoleTab({ canManage, settings, toggle }) {
     const name = window.prompt(cloneFromKey ? "Name for the cloned agent:" : "Name for the new agent:", suggested);
     if (name === null) return;
     if (!name.trim()) { toast.error("A name is required."); return; }
+    // AG2 — for a brand-new agent, offer to draft the whole thing from a
+    // description. Blank = a starter template. (Clone doesn't need this.)
+    let authorPrompt = "";
+    if (!cloneFromKey) {
+      authorPrompt = window.prompt("Describe what this agent should do — AI will draft its prompt, routing, risks and starter knowledge. Leave blank for an empty starter template.", "") || "";
+    }
     setBusy(true);
+    if (authorPrompt.trim()) toast.info("Drafting the agent with AI…");
     try {
-      const r = await fetch("/api/admin/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.trim(), cloneFromKey: cloneFromKey || null }) });
+      const r = await fetch("/api/admin/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.trim(), cloneFromKey: cloneFromKey || null, authorPrompt: authorPrompt.trim() || null }) });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || "create failed");
-      toast.success(cloneFromKey ? "Cloned — edit, then Publish." : "Agent created — configure it, then Publish.");
+      toast.success(cloneFromKey ? "Cloned — edit, then Publish." : d.authored ? "Agent drafted — review every tab, then Publish." : "Agent created — configure it, then Publish.");
       loadDb();
       setDesignerAgent({ id: d.agentKey, name: d.name });
     } catch (e) { toast.error(String(e.message || e)); }
