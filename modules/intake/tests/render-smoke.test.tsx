@@ -78,7 +78,7 @@ describe("New Request render path", () => {
 describe("admin console render paths (program #6/#1)", () => {
   it("Agents console renders every agent card without errors", () => {
     const html = renderToString(
-      React.createElement(AgentsConsoleTab, { canManage: true, settings: {}, toggle: () => {} }),
+      React.createElement(ToastProvider, null, React.createElement(AgentsConsoleTab, { canManage: true, settings: {}, toggle: () => {} })),
     );
     expect(html).toContain("Agents");
     expect(html).toContain("NDA"); // at least one agent card
