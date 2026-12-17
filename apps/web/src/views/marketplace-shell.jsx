@@ -20,9 +20,23 @@ export function MarketplaceShell() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    fetch("/api/marketplace/templates").then((r) => r.json())
-      .then((d) => { if (d.ok) setTemplates(d.templates); else setError(d.error); })
-      .catch(() => setError("Could not load the marketplace."));
+    Promise.all([
+      fetch("/api/marketplace/templates").then((r) => r.json()).catch(() => null),
+      fetch("/api/admin/agents").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/one-legal/workflows").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([t, ag, wf]) => {
+      if (!t || !t.ok) { setError(t?.error || "Could not load the marketplace."); return; }
+      setTemplates(t.templates);
+      // Mark templates already installed (match the created name on existing
+      // agents/workflows), so revisiting shows "Installed" and Install is disabled.
+      const agentNames = new Set((ag?.agents || []).map((a) => a.name));
+      const wfNames = new Set((wf?.workflows || []).map((w) => w.name));
+      const inst = {};
+      for (const x of t.templates) {
+        if ((x.kind === "agent" && agentNames.has(x.installName)) || (x.kind === "workflow" && wfNames.has(x.installName))) inst[x.key] = true;
+      }
+      setInstalled(inst);
+    });
   }, []);
 
   const areas = useMemo(() => ["All", ...Array.from(new Set(templates.map((t) => t.practiceArea)))], [templates]);
@@ -34,7 +48,8 @@ export function MarketplaceShell() {
       const d = await fetch("/api/marketplace/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: t.key }) }).then((r) => r.json());
       if (!d.ok) throw new Error(d.error || "Install failed");
       setInstalled((m) => ({ ...m, [t.key]: true }));
-      toast.success(d.kind === "agent" ? `Installed "${d.name}" — find it in Agents (Custom).` : `Installed "${d.name}" — find it in the Workflow Builder.`);
+      if (d.alreadyInstalled) toast.info(`"${d.name}" is already installed.`);
+      else toast.success(d.kind === "agent" ? `Installed "${d.name}" — find it in Agents (Custom).` : `Installed "${d.name}" — find it in the Workflow Builder.`);
     } catch (e) { toast.error(String(e.message || e)); } finally { setBusyKey(null); }
   };
 

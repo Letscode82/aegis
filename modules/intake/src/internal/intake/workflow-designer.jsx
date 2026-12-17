@@ -82,7 +82,7 @@ function toSteps(rows) {
   });
 }
 
-function StepRow({ row, index, total, onChange, onMove, onDelete }) {
+function StepRow({ row, index, total, onChange, onMove, onDelete, agentOptions }) {
   const set = (patch) => onChange(index, { ...row, ...patch });
   const isAgent = row.kind === "AGENT";
   return (
@@ -113,7 +113,7 @@ function StepRow({ row, index, total, onChange, onMove, onDelete }) {
           <div>
             <div style={labelS}>Agent</div>
             <select value={row.agentKey} onChange={(e) => set({ agentKey: e.target.value })} style={{ ...inputStyle, fontSize: 11 }}>
-              {ALL_AGENTS.map((a) => <option key={a.id} value={a.id}>{a.shortName || a.name}</option>)}
+              {(agentOptions || []).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
             </select>
           </div>
         )}
@@ -202,6 +202,18 @@ export function DefinitionEditor({ def, onCancel, onSaved }) {
   const [dispatchMode, setDispatchMode] = useState(def?.dispatchMode === "auto" ? "auto" : "manual");
   const [rows, setRows] = useState(def ? toRows(def) : [emptyHuman(1)]);
   const [busy, setBusy] = useState(false);
+  // AG6 — agent options for AGENT steps: built-ins + any custom agents, so a
+  // marketplace-installed / Designer-built agent can be assigned to a ladder step.
+  const [agentOptions, setAgentOptions] = useState(() => ALL_AGENTS.map((a) => ({ id: a.id, label: a.shortName || a.name })));
+  useEffect(() => {
+    fetch("/api/admin/agents").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d?.ok || !Array.isArray(d.agents)) return;
+      const builtin = ALL_AGENTS.map((a) => ({ id: a.id, label: a.shortName || a.name }));
+      const ids = new Set(builtin.map((a) => a.id));
+      const custom = d.agents.filter((x) => !ids.has(x.agentKey)).map((x) => ({ id: x.agentKey, label: `${x.name} (custom)` }));
+      setAgentOptions([...builtin, ...custom]);
+    }).catch(() => {});
+  }, []);
 
   const changeRow = (i, next) => setRows((rs) => rs.map((r, j) => (j === i ? next : r)));
   const move = (from, to) => setRows((rs) => { const c = rs.slice(); const [x] = c.splice(from, 1); c.splice(to, 0, x); return c; });
@@ -256,7 +268,7 @@ export function DefinitionEditor({ def, onCancel, onSaved }) {
       </div>
 
       <div style={{ fontSize: 10, fontFamily: M, color: C.t2, letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 }}>Steps ({rows.length}/15)</div>
-      {rows.map((r, i) => <StepRow key={i} row={r} index={i} total={rows.length} onChange={changeRow} onMove={move} onDelete={del} />)}
+      {rows.map((r, i) => <StepRow key={i} row={r} index={i} total={rows.length} onChange={changeRow} onMove={move} onDelete={del} agentOptions={agentOptions} />)}
 
       <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 4, marginBottom: 14 }}>
         <div onClick={addHuman} style={ghostBtn}>+ Human step</div>

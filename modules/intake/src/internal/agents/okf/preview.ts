@@ -10,7 +10,7 @@ import { ensureServerClaudeTransport } from "@aegis/ai/server";
 import { callClaude, callClaudeJSON, friendlyAIError } from "@aegis/ai";
 import { runDefinition } from "./runtime";
 import { buildRec, buildDegradedRec } from "../build-rec.js";
-import { getAgentDocument, getAgentEvals, evaluateCase, type EvalCaseResult } from "./store";
+import { getAgentDocument, getPublishedAgentDocument, getAgentEvals, evaluateCase, type EvalCaseResult } from "./store";
 
 /**
  * AI-assisted knowledge authoring — drafts a single KnowledgeItem
@@ -135,6 +135,30 @@ export async function previewAgentDefinition(
     friendlyAIError,
   });
   return { recommendation, agentKey: doc.agent.key };
+}
+
+/**
+ * Run an oKF agent's PUBLISHED definition on a ticket (AG6) — the path a
+ * governance-ladder AGENT step uses for a CUSTOM agent, which has no code
+ * process(). Returns a recommendation in the same shape a code agent produces,
+ * or null when the agent has no published definition.
+ */
+export async function runPublishedAgent(
+  organizationId: string,
+  agentKey: string,
+  ticket: { from?: string; dept?: string; type?: string; desc?: string } & Record<string, unknown>,
+): Promise<{ confidence: number; suggestedAction: string; reasoning: string; draftedResponse: string | null; concerns: string[] } | null> {
+  ensureServerClaudeTransport();
+  const doc = await getPublishedAgentDocument(organizationId, agentKey);
+  if (!doc) return null;
+  const rec = await runDefinition(ticket, doc, doc.knowledge, { callClaude, callClaudeJSON, buildRec, buildDegradedRec, friendlyAIError });
+  return {
+    confidence: typeof rec.confidence === "number" ? rec.confidence : 0,
+    suggestedAction: rec.suggestedAction ?? "flag-for-review",
+    reasoning: rec.reasoning ?? "",
+    draftedResponse: rec.draftedResponse ?? null,
+    concerns: Array.isArray(rec.concerns) ? rec.concerns : [],
+  };
 }
 
 export interface EvalSuiteResult {
