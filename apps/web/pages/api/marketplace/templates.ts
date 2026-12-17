@@ -21,6 +21,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const templates = MARKETPLACE_TEMPLATES.map((t) => ({
       key: t.key, title: t.title, description: t.description, practiceArea: t.practiceArea, kind: t.kind,
       steps: t.kind === "workflow" ? (t.workflow?.steps.length ?? 0) : undefined,
+      // The name the install creates — lets the UI mark already-installed items.
+      installName: t.kind === "agent" ? t.agent?.name : t.workflow?.name,
     }));
     return res.status(200).json({ ok: true, templates });
   } catch (err) {

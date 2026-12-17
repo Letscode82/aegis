@@ -17,6 +17,7 @@ import { getResolvedUser } from "@aegis/auth/server";
 import { prisma } from "@aegis/db";
 import { runAgentTask, WorkflowError, type AgentTaskInput } from "@aegis/workflow";
 import { AGENTS_BY_ID } from "@aegis/intake/agents";
+import { runPublishedAgent } from "@aegis/intake/agent-preview";
 import { ensureServerClaudeTransport } from "@aegis/ai/server";
 
 // The intake agents call Claude; on the server their transport must be installed
@@ -64,13 +65,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const updated = await runAgentTask(task.id, async (input: AgentTaskInput) => {
       const agentKey = input.agentConfig?.agentKey;
-      const agent = agentKey
-        ? ((AGENTS_BY_ID as Record<string, IntakeAgent>)[agentKey] ?? null)
-        : null;
-      if (!agent) throw new Error(`No registered agent '${agentKey ?? "(unset)"}'`);
+      if (!agentKey) throw new Error("No agent assigned to this step");
       ensureServerClaudeTransport();
       const ticket = (input.context?.ticket ?? input.context ?? {}) as Record<string, unknown>;
-      const rec = await agent.process(ticket);
+      // A built-in agent runs its code process(); a custom agent (oKF-only, no
+      // code) runs its published definition through the oKF runtime (AG6).
+      const codeAgent = (AGENTS_BY_ID as Record<string, IntakeAgent>)[agentKey] ?? null;
+      const rec = codeAgent
+        ? await codeAgent.process(ticket)
+        : await runPublishedAgent(user.organizationId, agentKey, ticket as never);
+      if (!rec) throw new Error(`No agent '${agentKey}' — build and publish it in the Agent Designer first.`);
       return {
         confidence: typeof rec.confidence === "number" ? rec.confidence : 0,
         suggestedAction: rec.suggestedAction ?? "flag-for-review",

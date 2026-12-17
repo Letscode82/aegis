@@ -8,10 +8,10 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { Permission, AccessDeniedError } from "@aegis/auth";
 import { getResolvedUser } from "@aegis/auth/server";
-import { createAgentDefinition } from "@aegis/intake/agent-designer";
+import { createAgentDefinition, listAgentDefinitions } from "@aegis/intake/agent-designer";
 import { assertAndAudit } from "../../../lib/authz";
 import { MARKETPLACE_TEMPLATES } from "../../../lib/marketplace/catalog";
-import { createWorkflow, normalizeWorkflow } from "../../../lib/custom-workflows";
+import { createWorkflow, normalizeWorkflow, listWorkflows } from "../../../lib/custom-workflows";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = await getResolvedUser(req, res);
@@ -27,10 +27,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!t) return res.status(404).json({ ok: false, error: "Unknown template" });
 
     if (t.kind === "agent" && t.agent) {
+      // Don't create a duplicate — if an agent with this name already exists,
+      // report it as already installed instead of minting a "…-2".
+      const existing = (await listAgentDefinitions(user.organizationId)).find((a) => a.name === t.agent!.name);
+      if (existing) return res.status(200).json({ ok: true, alreadyInstalled: true, kind: "agent", agentKey: existing.agentKey, name: existing.name });
       const created = await createAgentDefinition(user.organizationId, { name: t.agent.name, authored: t.agent }, { id: user.id, type: "USER" });
       return res.status(201).json({ ok: true, kind: "agent", agentKey: created.agentKey, name: created.name });
     }
     if (t.kind === "workflow" && t.workflow) {
+      const dupe = (await listWorkflows(user.organizationId)).find((w) => w.name === t.workflow!.name);
+      if (dupe) return res.status(200).json({ ok: true, alreadyInstalled: true, kind: "workflow", id: dupe.id, name: dupe.name });
       // Validate the catalog steps through the same normalizer the Builder uses.
       const norm = normalizeWorkflow(t.workflow);
       if (!norm.ok) return res.status(400).json({ ok: false, error: norm.error });
