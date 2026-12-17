@@ -404,7 +404,22 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
                     </div>
                   )}
                   <Field label="Approver role" hint="RBAC hint for who reviews this agent's recommendations. Optional."><input style={inputStyle} value={a.approverRole || ""} onChange={(e) => set(["agent", "approverRole"], e.target.value || null)} /></Field>
-                  <div style={{ marginTop: 4, padding: "8px 10px", background: C.am + "12", border: `1px solid ${C.am}44`, borderRadius: 4, fontSize: 10, fontFamily: M, color: C.t2, lineHeight: 1.5 }}>
+
+                  <Field label="Tools (oKF-7)" hint="Deterministic context providers resolved into {{tool.*}} in the prompt — context only, never a gate. Comma-separated. Available: counterparty."><input style={inputStyle} value={csv(a.tools)} onChange={(e) => set(["agent", "tools"], fromCsv(e.target.value))} /></Field>
+
+                  <div style={{ marginTop: 8 }}>
+                    <label style={lbl}>Always-on concerns</label>
+                    <div style={{ fontSize: 9, fontFamily: M, color: C.t4, marginBottom: 6, lineHeight: 1.4 }}>Concerns prepended to EVERY recommendation — they survive even the degraded path (e.g. &ldquo;must consider a legal-hold trigger&rdquo;).</div>
+                    {(a.output.alwaysConcerns || []).map((c, i) => (
+                      <div key={i} style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                        <textarea rows={2} style={{ ...inputStyle, flex: 1 }} value={c} onChange={(e) => { const arr = [...(a.output.alwaysConcerns || [])]; arr[i] = e.target.value; set(["agent", "output", "alwaysConcerns"], arr); }} />
+                        <button onClick={() => set(["agent", "output", "alwaysConcerns"], (a.output.alwaysConcerns || []).filter((_, j) => j !== i))} style={{ background: "transparent", border: `1px solid ${C.rd}55`, color: C.rd, borderRadius: 4, cursor: "pointer", fontSize: 12, padding: "0 8px" }}>×</button>
+                      </div>
+                    ))}
+                    <button onClick={() => set(["agent", "output", "alwaysConcerns"], [...(a.output.alwaysConcerns || []), ""])} style={{ background: "transparent", border: `1px dashed ${C.br}`, color: C.t3, fontFamily: M, fontSize: 10, padding: "6px 12px", borderRadius: 4, cursor: "pointer" }}>+ Add concern</button>
+                  </div>
+
+                  <div style={{ marginTop: 10, padding: "8px 10px", background: C.am + "12", border: `1px solid ${C.am}44`, borderRadius: 4, fontSize: 10, fontFamily: M, color: C.t2, lineHeight: 1.5 }}>
                     ⚖ The human-approval gate is not configurable. Whatever you set here, every AI recommendation writes a PENDING decision and requires a reviewer's approve keystroke before it can act.
                   </div>
                 </>

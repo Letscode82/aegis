@@ -64,6 +64,19 @@ export function AgentsConsoleTab({ canManage, settings, toggle }) {
     finally { setBusy(false); }
   };
 
+  // Delete a custom agent (AG5). Built-ins are refused server-side.
+  const deleteAgent = async (agentKey, name) => {
+    if (!window.confirm(`Delete "${name}"? This removes the agent, its versions and knowledge. This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/agents/${encodeURIComponent(agentKey)}`, { method: "DELETE" });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "delete failed");
+      toast.success("Agent deleted.");
+      loadDb();
+    } catch (e) { toast.error(String(e.message || e)); } finally { setBusy(false); }
+  };
+
   // Custom agents = DB rows that aren't one of the code-shipped built-ins.
   const builtinKeys = new Set(ALL_AGENTS.map((a) => a.id));
   const customAgents = dbAgents.filter((d) => !builtinKeys.has(d.agentKey));
@@ -205,6 +218,7 @@ export function AgentsConsoleTab({ canManage, settings, toggle }) {
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
                     <button onClick={() => setDesignerAgent({ id: d.agentKey, name: d.name })} title="Configure this agent" style={{ background: "transparent", border: `1px solid ${C.cy}`, color: C.cy, fontFamily: M, fontSize: 8.5, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", padding: "3px 7px", borderRadius: 3, cursor: "pointer" }}>⚙ Configure</button>
                     <button onClick={() => createAgent(d.agentKey, d.name)} disabled={busy} title="Clone this agent" style={{ background: "transparent", border: `1px solid ${C.br}`, color: C.t3, fontFamily: M, fontSize: 8.5, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", padding: "3px 7px", borderRadius: 3, cursor: "pointer" }}>⧉ Clone</button>
+                    <button onClick={() => deleteAgent(d.agentKey, d.name)} disabled={busy} title="Delete this custom agent" style={{ background: "transparent", border: `1px solid ${C.rd}55`, color: C.rd, fontFamily: M, fontSize: 8.5, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", padding: "3px 7px", borderRadius: 3, cursor: "pointer" }}>Delete</button>
                   </div>
                 </div>
                 <div style={{ fontSize: 9.5, fontFamily: M, color: C.t4, marginTop: 8, lineHeight: 1.45 }}>
