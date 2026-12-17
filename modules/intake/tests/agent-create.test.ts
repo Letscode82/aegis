@@ -10,11 +10,14 @@ const defUpsert = vi.fn();
 const versionCreate = vi.fn();
 const logAuditMock = vi.fn();
 
+const defDelete = vi.fn();
+const packDeleteMany = vi.fn();
+
 vi.mock("@aegis/db", () => ({
   prisma: {
-    agentDefinition: { findUnique: defFindUnique, upsert: defUpsert },
+    agentDefinition: { findUnique: defFindUnique, upsert: defUpsert, delete: defDelete },
     agentDefinitionVersion: { create: versionCreate },
-    knowledgePack: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({ id: "pack-1" }) },
+    knowledgePack: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({ id: "pack-1" }), deleteMany: packDeleteMany },
     knowledgeItem: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({}), deleteMany: vi.fn().mockResolvedValue({}) },
     knowledgeCohort: { upsert: vi.fn().mockResolvedValue({}) },
   },
@@ -22,7 +25,7 @@ vi.mock("@aegis/db", () => ({
   sha256Hex: (s: string) => `hash-${String(s).length}`,
 }));
 
-const { createAgentDefinition } = await import("../src/internal/agents/okf/store");
+const { createAgentDefinition, deleteAgentDefinition } = await import("../src/internal/agents/okf/store");
 
 describe("createAgentDefinition (AG1)", () => {
   beforeEach(() => { defFindUnique.mockReset(); defUpsert.mockReset().mockResolvedValue({}); versionCreate.mockReset().mockResolvedValue({}); logAuditMock.mockReset().mockResolvedValue(undefined); });
@@ -78,5 +81,27 @@ describe("createAgentDefinition (AG1)", () => {
     // The authored knowledge item was written to a pack.
     const itemUpsert = (await import("@aegis/db")).prisma.knowledgeItem.upsert as unknown as { mock: { calls: unknown[][] } };
     expect(itemUpsert.mock.calls.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("deleteAgentDefinition (AG5)", () => {
+  beforeEach(() => { defFindUnique.mockReset(); defDelete.mockReset().mockResolvedValue({}); packDeleteMany.mockReset().mockResolvedValue({}); logAuditMock.mockReset().mockResolvedValue(undefined); });
+
+  it("refuses to delete a built-in agent (has a static def)", async () => {
+    await expect(deleteAgentDefinition("org-1", "nda-agent", { id: "u-1" })).rejects.toThrow(/built-in/i);
+    expect(defDelete).not.toHaveBeenCalled();
+  });
+
+  it("deletes a custom agent: packs + definition + chain-sealed audit", async () => {
+    defFindUnique.mockResolvedValue({ id: "def-9", name: "Export Controls" });
+    await deleteAgentDefinition("org-1", "export-controls", { id: "u-1" });
+    expect(packDeleteMany).toHaveBeenCalledWith({ where: { organizationId: "org-1", agentKey: "export-controls" } });
+    expect(defDelete).toHaveBeenCalledWith({ where: { id: "def-9" } });
+    expect(logAuditMock).toHaveBeenCalledWith(expect.objectContaining({ action: "agent.definition.deleted" }));
+  });
+
+  it("throws when the agent doesn't exist", async () => {
+    defFindUnique.mockResolvedValue(null);
+    await expect(deleteAgentDefinition("org-1", "ghost-agent", { id: "u-1" })).rejects.toThrow(/not found/i);
   });
 });

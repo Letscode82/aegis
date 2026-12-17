@@ -523,6 +523,25 @@ export async function createAgentDefinition(
   return { agentKey, name };
 }
 
+/**
+ * Delete a CUSTOM agent (AG5). Built-in agents (those with a code-shipped
+ * static def) can't be deleted — disable them instead — so a mistaken delete
+ * can't remove a platform agent. Cascades its knowledge packs (items/cohorts)
+ * and versions. Chain-sealed agent.definition.deleted.
+ */
+export async function deleteAgentDefinition(organizationId: string, agentKey: string, actor: Actor): Promise<void> {
+  if (staticDefForKey(agentKey)) throw new Error("Built-in agents can't be deleted — disable it instead.");
+  const row = await loadDefRow(organizationId, agentKey);
+  if (!row) throw new Error("Agent not found.");
+  await prisma.knowledgePack.deleteMany({ where: { organizationId, agentKey } }); // cascades items/cohorts/versions
+  await prisma.agentDefinition.delete({ where: { id: row.id } }); // cascades its versions
+  await logAudit({
+    organizationId, actorId: actor.id, actorType: actor.type ?? "USER",
+    action: "agent.definition.deleted", resourceType: "AgentDefinition", resourceId: row.id,
+    beforeJson: { agentKey, name: row.name } as never, metadata: { source: "agent-designer" } as never,
+  });
+}
+
 // ── Draft + publish (Agent Designer) ─────────────────────────────────
 
 /** Save an in-progress edit to draftJson (no behaviour change until publish).

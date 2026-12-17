@@ -16,6 +16,7 @@ import {
   publishAgentDefinition,
   listAgentDefinitionVersions,
   getAgentEvals,
+  deleteAgentDefinition,
 } from "@aegis/intake/agent-designer";
 import { runEvalSuite } from "@aegis/intake/agent-preview";
 import { requireActor } from "../../../../../lib/matter-actor";
@@ -67,6 +68,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json({ ok: true, published: true, version: result.version });
   }
 
-  res.setHeader("Allow", "GET, PUT, POST");
+  if (req.method === "DELETE") {
+    try {
+      await deleteAgentDefinition(actor.organizationId, agentKey, { id: actor.id, type: "USER" });
+      return res.status(200).json({ ok: true, deleted: true });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: String((err as Error).message || err) });
+    }
+  }
+
+  res.setHeader("Allow", "GET, PUT, POST, DELETE");
   return res.status(405).json({ ok: false, error: "Method not allowed" });
 }
