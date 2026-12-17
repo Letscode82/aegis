@@ -10,7 +10,7 @@ import { ensureServerClaudeTransport } from "@aegis/ai/server";
 import { callClaude, callClaudeJSON, friendlyAIError } from "@aegis/ai";
 import { runDefinition } from "./runtime";
 import { buildRec, buildDegradedRec } from "../build-rec.js";
-import { getAgentDocument } from "./store";
+import { getAgentDocument, getAgentEvals, evaluateCase, type EvalCaseResult } from "./store";
 
 /**
  * AI-assisted knowledge authoring — drafts a single KnowledgeItem
@@ -135,4 +135,39 @@ export async function previewAgentDefinition(
     friendlyAIError,
   });
   return { recommendation, agentKey: doc.agent.key };
+}
+
+export interface EvalSuiteResult {
+  requirePassing: boolean;
+  total: number;
+  passed: number;
+  allPass: boolean;
+  results: EvalCaseResult[];
+}
+
+/**
+ * AG3 — run the agent's eval suite: each case's sample ticket through the
+ * CURRENT (draft) definition, then assert the recommendation against the case.
+ * Returns per-case pass/fail. Used by the Designer's Evals tab and by the
+ * publish gate (block publish when requirePassing and any case fails).
+ */
+export async function runEvalSuite(organizationId: string, agentKey: string): Promise<EvalSuiteResult | null> {
+  ensureServerClaudeTransport();
+  const [doc, evals] = await Promise.all([
+    getAgentDocument(organizationId, agentKey),
+    getAgentEvals(organizationId, agentKey),
+  ]);
+  if (!doc) return null;
+  const results: EvalCaseResult[] = [];
+  for (const c of evals.cases) {
+    try {
+      const rec = await runDefinition(c.input, doc, doc.knowledge, { callClaude, callClaudeJSON, buildRec, buildDegradedRec, friendlyAIError });
+      const { pass, detail } = evaluateCase(rec as never, c.assertion);
+      results.push({ id: c.id, name: c.name, pass, detail });
+    } catch (e) {
+      results.push({ id: c.id, name: c.name, pass: false, detail: `error: ${String((e as Error).message || e)}` });
+    }
+  }
+  const passed = results.filter((r) => r.pass).length;
+  return { requirePassing: evals.requirePassing, total: results.length, passed, allPass: results.length > 0 && passed === results.length, results };
 }

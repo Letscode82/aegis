@@ -3803,6 +3803,9 @@ model AgentDefinition {
   publishedVersion Int                   @default(0)
   /// Full in-progress oKF document (spec + bound pack refs) for the draft.
   draftJson        Json                  @default("{}")
+  /// AG3 — eval suite: {requirePassing:boolean, cases:[{id,name,input,assertion}]}.
+  /// When requirePassing is true, publish is blocked until every case passes.
+  evalsJson        Json                  @default("{}")
   createdAt        DateTime              @default(now())
   updatedAt        DateTime              @updatedAt
 

@@ -285,6 +285,88 @@ export async function seedAgentDefinition(organizationId: string, rawDoc: unknow
   }
 }
 
+// ── Eval suite (AG3) ─────────────────────────────────────────────────
+
+export type EvalAssertionType = "action" | "contains" | "minConfidence";
+export interface EvalAssertion { type: EvalAssertionType; value: string }
+export interface EvalCase {
+  id: string;
+  name: string;
+  input: { from?: string; dept?: string; type?: string; desc?: string };
+  assertion: EvalAssertion;
+}
+export interface AgentEvals { requirePassing: boolean; cases: EvalCase[] }
+
+/** A recommendation shape eval assertions read (subset of the runtime rec). */
+export interface EvalRecommendation { suggestedAction?: string | null; confidence?: number | null; draftedResponse?: string | null }
+export interface EvalCaseResult { id: string; name: string; pass: boolean; detail: string }
+
+/** Normalize a stored/posted evals blob into the canonical shape. */
+export function normalizeEvals(raw: unknown): AgentEvals {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const cases = Array.isArray(o.cases) ? o.cases : [];
+  return {
+    requirePassing: o.requirePassing === true,
+    cases: cases.slice(0, 50).map((c, i) => {
+      const cc = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+      const inp = (cc.input && typeof cc.input === "object" ? cc.input : {}) as Record<string, unknown>;
+      const asn = (cc.assertion && typeof cc.assertion === "object" ? cc.assertion : {}) as Record<string, unknown>;
+      const type = (["action", "contains", "minConfidence"].includes(String(asn.type)) ? asn.type : "contains") as EvalAssertionType;
+      return {
+        id: typeof cc.id === "string" && cc.id ? cc.id : `case-${i + 1}`,
+        name: typeof cc.name === "string" && cc.name.trim() ? cc.name.trim().slice(0, 120) : `Case ${i + 1}`,
+        input: {
+          from: typeof inp.from === "string" ? inp.from.slice(0, 120) : undefined,
+          dept: typeof inp.dept === "string" ? inp.dept.slice(0, 120) : undefined,
+          type: typeof inp.type === "string" ? inp.type.slice(0, 120) : undefined,
+          desc: typeof inp.desc === "string" ? inp.desc.slice(0, 4000) : undefined,
+        },
+        assertion: { type, value: typeof asn.value === "string" ? asn.value.slice(0, 400) : "" },
+      };
+    }),
+  };
+}
+
+/** Pure: does a recommendation satisfy a case's assertion? Testable without AI. */
+export function evaluateCase(rec: EvalRecommendation, assertion: EvalAssertion): { pass: boolean; detail: string } {
+  const action = String(rec.suggestedAction ?? "").toLowerCase();
+  const body = String(rec.draftedResponse ?? "").toLowerCase();
+  const conf = typeof rec.confidence === "number" ? rec.confidence : null;
+  const val = String(assertion.value ?? "").trim();
+  if (assertion.type === "action") {
+    const want = val.toLowerCase();
+    const pass = !!want && (action === want || action.includes(want));
+    return { pass, detail: `action "${rec.suggestedAction ?? "—"}" ${pass ? "matches" : "≠"} "${val}"` };
+  }
+  if (assertion.type === "minConfidence") {
+    const min = Number(val);
+    const pass = conf != null && Number.isFinite(min) && conf >= min;
+    return { pass, detail: `confidence ${conf != null ? Math.round(conf * 100) + "%" : "—"} ${pass ? "≥" : "<"} ${Math.round((Number.isFinite(min) ? min : 0) * 100)}%` };
+  }
+  // contains — every comma-separated keyword must appear in the drafted response.
+  const keywords = val.split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
+  const missing = keywords.filter((k) => !body.includes(k));
+  const pass = keywords.length > 0 && missing.length === 0;
+  return { pass, detail: missing.length ? `missing: ${missing.join(", ")}` : keywords.length ? "contains all keywords" : "no keywords set" };
+}
+
+export async function getAgentEvals(organizationId: string, agentKey: string): Promise<AgentEvals> {
+  const row = await prisma.agentDefinition.findUnique({ where: { organizationId_agentKey: { organizationId, agentKey } }, select: { evalsJson: true } });
+  return normalizeEvals(row?.evalsJson);
+}
+
+export async function saveAgentEvals(organizationId: string, agentKey: string, raw: unknown, actor: Actor): Promise<AgentEvals> {
+  const evals = normalizeEvals(raw);
+  await prisma.agentDefinition.update({ where: { organizationId_agentKey: { organizationId, agentKey } }, data: { evalsJson: evals as never } });
+  await logAudit({
+    organizationId, actorId: actor.id, actorType: actor.type ?? "USER",
+    action: "agent.evals.updated", resourceType: "AgentDefinition", resourceId: agentKey,
+    afterJson: { agentKey, requirePassing: evals.requirePassing, caseCount: evals.cases.length } as never,
+    metadata: { source: "agent-designer" } as never,
+  });
+  return evals;
+}
+
 // ── Create / clone a new agent (AG1) ─────────────────────────────────
 
 /** Slugify a display name into a stable agentKey (letters/digits/hyphens). */
