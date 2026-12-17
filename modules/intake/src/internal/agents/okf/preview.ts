@@ -38,6 +38,79 @@ export async function draftKnowledgeItem(
   }
 }
 
+// ── AG2: author a whole agent from a natural-language description ──────
+
+export interface AuthoredAgentSpec {
+  name: string;
+  shortName: string | null;
+  icon: string | null;
+  description: string;
+  routing: { matchKeyword: string[]; matchType: string[]; matchCategory: string[] };
+  systemTemplate: string;
+  risks: string[];
+  knowledge: { title: string; body: string }[];
+}
+
+const strArr = (v: unknown, max = 12): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean).slice(0, max) : [];
+
+/**
+ * Generate a complete, editable agent spec from a plain-language description
+ * (AG2 — Harvey's "describe-it" authoring, but it lands as a transparent oKF
+ * draft the author reviews, versions and publishes). Degrades to a usable
+ * skeleton seeded with the description when the model is unavailable, so
+ * authoring never dead-ends.
+ */
+export async function authorAgentSpec(instruction: string, nameHint?: string): Promise<AuthoredAgentSpec> {
+  ensureServerClaudeTransport();
+  const prompt =
+    `You are helping a General Counsel design a governed legal-operations AI agent for the AEGIS platform. ` +
+    `The agent reads an incoming legal request and recommends the next action; a human ALWAYS approves before anything happens. ` +
+    `Design an agent for this description: "${instruction}".\n\n` +
+    `Respond with ONLY this JSON:\n` +
+    `{"name":"short agent name","shortName":"<=16 char label or empty","icon":"a single emoji",` +
+    `"description":"one sentence on what it does",` +
+    `"routing":{"matchKeyword":["words in a request that should route here"],"matchType":["request type names"],"matchCategory":[]},` +
+    `"systemTemplate":"the agent system prompt; use {{ticket.from}}, {{ticket.dept}}, {{ticket.desc}}, {{knowledge}}; end by asking for one concise recommended action",` +
+    `"risks":["2-4 risks a reviewer weighs before approving this agent's recommendation"],` +
+    `"knowledge":[{"title":"...","body":"1-3 sentences of practical guidance"}]}`;
+  const fallback = (): AuthoredAgentSpec => ({
+    name: (nameHint || "Custom agent").slice(0, 80),
+    shortName: null,
+    icon: "✦",
+    description: instruction.slice(0, 160),
+    routing: { matchKeyword: [], matchType: [], matchCategory: [] },
+    systemTemplate:
+      `You are a legal-operations assistant. Task: ${instruction}\n\n` +
+      `Request from {{ticket.from}} ({{ticket.dept}}): {{ticket.desc}}\n\n{{knowledge}}\n\n` +
+      `Recommend the single next action, concisely. A human approves before anything happens.`,
+    risks: [],
+    knowledge: [],
+  });
+  try {
+    const r = await callClaudeJSON(prompt, { maxTokens: 1500, timeout: 55000 }) as Record<string, unknown>;
+    const routing = (r.routing && typeof r.routing === "object" ? r.routing : {}) as Record<string, unknown>;
+    const knowledge = Array.isArray(r.knowledge) ? r.knowledge : [];
+    const spec: AuthoredAgentSpec = {
+      name: (typeof r.name === "string" && r.name.trim() ? r.name.trim() : nameHint || "Custom agent").slice(0, 80),
+      shortName: typeof r.shortName === "string" && r.shortName.trim() ? r.shortName.trim().slice(0, 24) : null,
+      icon: typeof r.icon === "string" && r.icon.trim() ? r.icon.trim().slice(0, 4) : "✦",
+      description: (typeof r.description === "string" ? r.description : instruction).slice(0, 240),
+      routing: { matchKeyword: strArr(routing.matchKeyword), matchType: strArr(routing.matchType), matchCategory: strArr(routing.matchCategory) },
+      systemTemplate: typeof r.systemTemplate === "string" && r.systemTemplate.trim() ? r.systemTemplate : fallback().systemTemplate,
+      risks: strArr(r.risks, 6).map((s) => s.slice(0, 300)),
+      knowledge: knowledge
+        .map((k) => (k && typeof k === "object" ? k as Record<string, unknown> : {}))
+        .filter((k) => typeof k.title === "string" || typeof k.body === "string")
+        .slice(0, 6)
+        .map((k) => ({ title: String(k.title || "Guidance").slice(0, 120), body: String(k.body || "").slice(0, 1200) })),
+    };
+    return spec;
+  } catch {
+    return fallback();
+  }
+}
+
 export interface PreviewTicket {
   from?: string;
   dept?: string;

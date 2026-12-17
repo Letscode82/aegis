@@ -14,9 +14,9 @@ vi.mock("@aegis/db", () => ({
   prisma: {
     agentDefinition: { findUnique: defFindUnique, upsert: defUpsert },
     agentDefinitionVersion: { create: versionCreate },
-    knowledgePack: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn() },
-    knowledgeItem: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn(), deleteMany: vi.fn() },
-    knowledgeCohort: { upsert: vi.fn() },
+    knowledgePack: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({ id: "pack-1" }) },
+    knowledgeItem: { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn().mockResolvedValue({}), deleteMany: vi.fn().mockResolvedValue({}) },
+    knowledgeCohort: { upsert: vi.fn().mockResolvedValue({}) },
   },
   logAudit: logAuditMock,
   sha256Hex: (s: string) => `hash-${String(s).length}`,
@@ -53,5 +53,30 @@ describe("createAgentDefinition (AG1)", () => {
 
   it("rejects an empty name", async () => {
     await expect(createAgentDefinition("org-1", { name: "   " }, { id: "u-1" })).rejects.toThrow(/name/i);
+  });
+
+  it("seeds an agent from an AI-authored spec (AG2): routing, prompt, knowledge", async () => {
+    defFindUnique.mockResolvedValueOnce(null).mockResolvedValue({ id: "def-3", versions: [] });
+    const r = await createAgentDefinition("org-1", {
+      name: "Export Controls",
+      authored: {
+        name: "Export Controls",
+        icon: "🚢",
+        description: "Screens requests for export-control exposure.",
+        routing: { matchKeyword: ["export", "ITAR", "EAR"], matchType: [], matchCategory: [] },
+        systemTemplate: "You screen for export-control risk. {{ticket.desc}} {{knowledge}}",
+        risks: ["May miss dual-use items", "Jurisdiction varies"],
+        knowledge: [{ title: "ITAR basics", body: "Defense articles need a license." }],
+      },
+    }, { id: "u-1" });
+    expect(r.agentKey).toBe("export-controls");
+    const upsertArg = defUpsert.mock.calls[0][0];
+    expect(upsertArg.create.executionMode).toBe("okf");
+    expect(upsertArg.create.productionReady).toBe(false);
+    expect(upsertArg.create.routingJson.matchKeyword).toEqual(["export", "ITAR", "EAR"]);
+    expect(upsertArg.create.promptJson.systemTemplate).toContain("export-control");
+    // The authored knowledge item was written to a pack.
+    const itemUpsert = (await import("@aegis/db")).prisma.knowledgeItem.upsert as unknown as { mock: { calls: unknown[][] } };
+    expect(itemUpsert.mock.calls.length).toBeGreaterThanOrEqual(1);
   });
 });
