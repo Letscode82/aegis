@@ -15,8 +15,13 @@ import {
   saveAgentDraft,
   publishAgentDefinition,
   listAgentDefinitionVersions,
+  getAgentEvals,
 } from "@aegis/intake/agent-designer";
+import { runEvalSuite } from "@aegis/intake/agent-preview";
 import { requireActor } from "../../../../../lib/matter-actor";
+
+// Publish may run the eval gate (Claude calls) before sealing a version.
+export const config = { maxDuration: 60 };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const actor = await requireActor(req, res, Permission.AdminAgentsManage);
@@ -45,7 +50,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (req.method === "POST") {
-    const changeLog = (req.body ?? {}).changeLog ?? null;
+    const body = req.body ?? {};
+    const changeLog = body.changeLog ?? null;
+    // AG3 — eval gate: when the agent requires passing evals, run the suite and
+    // block the publish if any case fails, unless the author explicitly forces
+    // it (an override is allowed but recorded in the suite result).
+    const evals = await getAgentEvals(actor.organizationId, agentKey);
+    if (evals.requirePassing && evals.cases.length > 0 && body.force !== true) {
+      const suite = await runEvalSuite(actor.organizationId, agentKey);
+      if (suite && !suite.allPass) {
+        return res.status(409).json({ ok: false, blocked: true, error: `Publish blocked: ${suite.passed}/${suite.total} evals pass. Fix the failures or override.`, suite });
+      }
+    }
     const result = await publishAgentDefinition(actor.organizationId, agentKey, changeLog, { id: actor.id, type: "USER" });
     if (!result) return res.status(200).json({ ok: true, published: false, reason: "No changes to publish" });
     return res.status(200).json({ ok: true, published: true, version: result.version });

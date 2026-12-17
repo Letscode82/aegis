@@ -13,7 +13,7 @@ import { useToast } from "@aegis/ui";
 // chain-sealed). It configures WHAT the agent does; the human-approval
 // gate is never one of the knobs.
 
-const TABS = ["Identity", "Routing", "Model", "Prompt", "Knowledge", "Output", "Risks", "Governance", "Versions"];
+const TABS = ["Identity", "Routing", "Model", "Prompt", "Knowledge", "Output", "Risks", "Governance", "Evals", "Versions"];
 
 const lbl = { fontSize: 9.5, fontFamily: M, color: C.t3, letterSpacing: 0.6, textTransform: "uppercase", display: "block", marginBottom: 4 };
 const inputStyle = { width: "100%", background: C.bg, border: `1px solid ${C.br}`, borderRadius: 4, color: C.t1, fontFamily: F, fontSize: 12, padding: "7px 9px", boxSizing: "border-box" };
@@ -52,6 +52,39 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
   const [previewTicket, setPreviewTicket] = useState({ from: "Dana Lee", dept: "Engineering", type: "", desc: "" });
   // Knowledge-item body edited in a large full-screen editor. Holds {pi, ii}.
   const [bodyModal, setBodyModal] = useState(null);
+  // AG3 — eval suite: {requirePassing, cases[]} + last run results.
+  const [evals, setEvals] = useState({ requirePassing: false, cases: [] });
+  const [evalRun, setEvalRun] = useState(null); // {loading}|{results,passed,total,allPass}|{error}
+
+  useEffect(() => {
+    fetch(`/api/admin/agents/${agentKey}/evals`).then((r) => r.json())
+      .then((d) => { if (d?.ok && d.evals) setEvals({ requirePassing: !!d.evals.requirePassing, cases: Array.isArray(d.evals.cases) ? d.evals.cases : [] }); })
+      .catch(() => {});
+  }, [agentKey]);
+
+  const addCase = () => setEvals((e) => ({ ...e, cases: [...e.cases, { id: `case-${Date.now()}`, name: `Case ${e.cases.length + 1}`, input: { type: "", desc: "" }, assertion: { type: "contains", value: "" } }] }));
+  const setCase = (i, patch) => setEvals((e) => ({ ...e, cases: e.cases.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
+  const removeCase = (i) => setEvals((e) => ({ ...e, cases: e.cases.filter((_, j) => j !== i) }));
+  const saveEvals = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/agents/${agentKey}/evals`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ evals }) });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "save failed");
+      if (d.evals) setEvals({ requirePassing: !!d.evals.requirePassing, cases: d.evals.cases || [] });
+      toast.success("Evals saved.");
+    } catch (e) { toast.error(String(e.message || e)); } finally { setBusy(false); }
+  };
+  const runEvals = async () => {
+    await saveEvals();
+    setEvalRun({ loading: true });
+    try {
+      const r = await fetch(`/api/admin/agents/${agentKey}/evals/run`, { method: "POST" });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || "run failed");
+      setEvalRun({ results: d.results, passed: d.passed, total: d.total, allPass: d.allPass });
+    } catch (e) { setEvalRun({ error: String(e.message || e) }); }
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -117,6 +150,18 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
       await fetch(`/api/admin/agents/${agentKey}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc }) });
       const r = await fetch(`/api/admin/agents/${agentKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ changeLog }) });
       const d = await r.json();
+      // AG3 — eval gate blocked the publish. Show the failures; offer override.
+      if (r.status === 409 && d.blocked) {
+        if (d.suite) { setEvalRun({ results: d.suite.results, passed: d.suite.passed, total: d.suite.total, allPass: false }); setTab("Evals"); }
+        const force = window.confirm(`${d.error}\n\nPublish anyway, overriding the eval gate?`);
+        if (!force) { toast.error("Publish blocked by failing evals."); return; }
+        const r2 = await fetch(`/api/admin/agents/${agentKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ changeLog, force: true }) });
+        const d2 = await r2.json();
+        if (!r2.ok || !d2.ok) throw new Error(d2.error || "publish failed");
+        toast.success(`Published v${d2.version} — live now (eval gate overridden).`);
+        load();
+        return;
+      }
       if (!r.ok || !d.ok) throw new Error(d.error || "publish failed");
       (d.published ? toast.success(`Published v${d.version} — live now.`) : toast.info("No changes to publish."));
       load();
@@ -339,6 +384,55 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
                   <div style={{ marginTop: 4, padding: "8px 10px", background: C.am + "12", border: `1px solid ${C.am}44`, borderRadius: 4, fontSize: 10, fontFamily: M, color: C.t2, lineHeight: 1.5 }}>
                     ⚖ The human-approval gate is not configurable. Whatever you set here, every AI recommendation writes a PENDING decision and requires a reviewer's approve keystroke before it can act.
                   </div>
+                </>
+              )}
+
+              {tab === "Evals" && (
+                <>
+                  <div style={{ fontSize: 10, color: C.t3, fontFamily: F, marginBottom: 12, lineHeight: 1.5 }}>
+                    Sample tickets + expected outcomes. Run the suite to see how the current draft behaves. Turn on <b>Require passing evals</b> to block Publish until every case passes — eval-gated, auditable agent releases.
+                  </div>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 11, color: C.t2, fontFamily: M, cursor: "pointer" }}>
+                    <Toggle on={evals.requirePassing} onClick={() => setEvals((e) => ({ ...e, requirePassing: !e.requirePassing }))} /> Require passing evals before publish
+                  </label>
+                  {evals.cases.length === 0 && <div style={{ color: C.t4, fontFamily: M, fontSize: 11, marginBottom: 10 }}>No eval cases yet — add one to start regression-testing this agent.</div>}
+                  {evals.cases.map((c, i) => {
+                    const res = evalRun?.results?.find((r) => r.id === c.id);
+                    return (
+                      <div key={c.id} style={{ border: `1px solid ${res ? (res.pass ? C.gn : C.rd) : C.br}`, borderRadius: 6, padding: 10, marginBottom: 8 }}>
+                        <div style={{ display: "flex", gap: 6, marginBottom: 6, alignItems: "center" }}>
+                          {res && <span style={{ fontSize: 11, color: res.pass ? C.gn : C.rd }}>{res.pass ? "✓" : "✕"}</span>}
+                          <input value={c.name} onChange={(e) => setCase(i, { name: e.target.value })} placeholder="Case name" style={{ ...inputStyle, flex: 1, fontSize: 11, padding: "4px 6px" }} />
+                          <button onClick={() => removeCase(i)} title="Delete case" style={{ background: "transparent", border: `1px solid ${C.rd}44`, color: C.rd, borderRadius: 3, cursor: "pointer", fontSize: 11, padding: "0 7px" }}>×</button>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
+                          <input value={c.input?.type || ""} onChange={(e) => setCase(i, { input: { ...c.input, type: e.target.value } })} placeholder="Sample ticket type" style={{ ...inputStyle, fontSize: 11, padding: "4px 6px" }} />
+                          <input value={c.input?.dept || ""} onChange={(e) => setCase(i, { input: { ...c.input, dept: e.target.value } })} placeholder="Dept (optional)" style={{ ...inputStyle, fontSize: 11, padding: "4px 6px" }} />
+                        </div>
+                        <textarea rows={2} value={c.input?.desc || ""} onChange={(e) => setCase(i, { input: { ...c.input, desc: e.target.value } })} placeholder="Sample request description" style={{ ...inputStyle, fontSize: 11, padding: "4px 6px", marginBottom: 6 }} />
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <span style={{ fontSize: 9, fontFamily: M, color: C.t4 }}>Expect</span>
+                          <select value={c.assertion?.type || "contains"} onChange={(e) => setCase(i, { assertion: { ...c.assertion, type: e.target.value } })} style={{ ...inputStyle, width: 160, fontSize: 10, padding: "4px 6px" }}>
+                            <option value="contains">response contains</option>
+                            <option value="action">suggested action is</option>
+                            <option value="minConfidence">confidence ≥</option>
+                          </select>
+                          <input value={c.assertion?.value || ""} onChange={(e) => setCase(i, { assertion: { ...c.assertion, value: e.target.value } })} placeholder={c.assertion?.type === "minConfidence" ? "0.8" : c.assertion?.type === "action" ? "approve-and-send" : "keyword, keyword"} style={{ ...inputStyle, flex: 1, fontSize: 11, padding: "4px 6px" }} />
+                        </div>
+                        {res && <div style={{ fontSize: 9.5, fontFamily: M, color: res.pass ? C.gn : C.rd, marginTop: 5 }}>{res.detail}</div>}
+                      </div>
+                    );
+                  })}
+                  <div style={{ display: "flex", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                    <button onClick={addCase} style={{ background: "transparent", border: `1px dashed ${C.br}`, color: C.t3, fontFamily: M, fontSize: 10, padding: "6px 12px", borderRadius: 4, cursor: "pointer" }}>+ Add case</button>
+                    <button onClick={runEvals} disabled={busy || evals.cases.length === 0} style={{ background: "transparent", border: `1px solid ${C.cy}`, color: C.cy, fontFamily: M, fontSize: 10, fontWeight: 700, padding: "6px 12px", borderRadius: 4, cursor: busy || evals.cases.length === 0 ? "default" : "pointer", opacity: evals.cases.length === 0 ? 0.5 : 1 }}>▷ Run suite</button>
+                    <button onClick={saveEvals} disabled={busy} style={{ background: "transparent", border: `1px solid ${C.tl}`, color: C.tl, fontFamily: M, fontSize: 10, fontWeight: 700, padding: "6px 12px", borderRadius: 4, cursor: "pointer" }}>Save evals</button>
+                  </div>
+                  {evalRun?.loading && <div style={{ fontSize: 11, fontFamily: M, color: C.t3, marginTop: 10 }}>Running suite…</div>}
+                  {evalRun?.error && <div style={{ fontSize: 11, fontFamily: M, color: C.rd, marginTop: 10 }}>{evalRun.error}</div>}
+                  {evalRun && !evalRun.loading && !evalRun.error && typeof evalRun.passed === "number" && (
+                    <div style={{ marginTop: 10, fontSize: 11.5, fontFamily: M, color: evalRun.allPass ? C.gn : C.am }}>{evalRun.passed}/{evalRun.total} passed{evalRun.allPass ? " · all green" : " · fix failures or override on publish"}</div>
+                  )}
                 </>
               )}
 
