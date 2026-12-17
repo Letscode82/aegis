@@ -285,6 +285,113 @@ export async function seedAgentDefinition(organizationId: string, rawDoc: unknow
   }
 }
 
+// ── Create / clone a new agent (AG1) ─────────────────────────────────
+
+/** Slugify a display name into a stable agentKey (letters/digits/hyphens). */
+function slugifyAgentKey(name: string): string {
+  const s = String(name || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  return s || "agent";
+}
+
+const DEFAULT_SYSTEM_TEMPLATE = `You are a legal-operations assistant for a General Counsel's office. A new request has arrived:
+
+From: {{ticket.from}} ({{ticket.dept}})
+Request: {{ticket.desc}}
+
+{{knowledge}}
+
+Recommend the single next action in plain language, concise, citing the knowledge above where relevant. A human reviewer approves or rejects your recommendation before anything happens.`;
+
+export interface CreateAgentInput {
+  /** Display name for the new agent. */
+  name: string;
+  /** When set, deep-clone this existing agent's current document. */
+  cloneFromKey?: string | null;
+}
+
+/**
+ * Create a NEW agent (AG1): a blank oKF skeleton, or a deep clone of an
+ * existing agent's current document. New/cloned agents always run
+ * executionMode "okf" — they run from their definition, since a cloned "code"
+ * agent would reference a built-in process() keyed to the original that the new
+ * key has no claim to. Published at v1 so the runtime resolves it immediately;
+ * marked productionReady:false so it isn't trusted live until the author says so.
+ * Chain-sealed `agent.definition.created`.
+ */
+export async function createAgentDefinition(
+  organizationId: string,
+  input: CreateAgentInput,
+  actor: Actor,
+): Promise<{ agentKey: string; name: string }> {
+  const name = String(input.name || "").trim().slice(0, 80);
+  if (!name) throw new Error("A name is required.");
+
+  // Unique key within the org.
+  const stem = slugifyAgentKey(name);
+  let agentKey = stem;
+  let n = 2;
+  while (await loadDefRow(organizationId, agentKey)) agentKey = `${stem}-${n++}`;
+
+  let doc: OkfDocument;
+  if (input.cloneFromKey) {
+    const src = await getAgentDocument(organizationId, input.cloneFromKey)
+      ?? (staticDefForKey(input.cloneFromKey) ? normalizeDocument(staticDefForKey(input.cloneFromKey)) : null);
+    if (!src) throw new Error("Source agent not found.");
+    const copy = JSON.parse(JSON.stringify(src)) as OkfDocument;
+    doc = normalizeDocument({
+      okfVersion: 1,
+      // Clone every setting, but take the new identity and force okf + not-ready.
+      agent: { ...copy.agent, key: agentKey, name, executionMode: "okf", productionReady: false },
+      // Re-key packs so they don't collide with the source's (unique per org).
+      knowledge: copy.knowledge.map((p, i) => ({ ...p, key: `${agentKey}-pack-${i + 1}` })),
+    });
+  } else {
+    doc = normalizeDocument({
+      okfVersion: 1,
+      agent: {
+        key: agentKey,
+        name,
+        description: "Custom agent created in the Agent Designer.",
+        enabled: true,
+        productionReady: false,
+        executionMode: "okf",
+        prompt: { mode: "text", systemTemplate: DEFAULT_SYSTEM_TEMPLATE },
+      },
+      knowledge: [],
+    });
+  }
+
+  await writeAgentColumns(organizationId, doc, { status: "PUBLISHED", publishedVersion: 1, draftJson: {} });
+  await writeKnowledgePacks(organizationId, doc);
+  const spec = serializeDocument(doc);
+  const row = await loadDefRow(organizationId, agentKey);
+  if (row) {
+    await prisma.agentDefinitionVersion.create({
+      data: {
+        organizationId,
+        definitionId: row.id,
+        agentKey,
+        version: 1,
+        specJson: JSON.parse(spec) as never,
+        bodyHash: sha256Hex(spec),
+        changeLog: input.cloneFromKey ? `Cloned from ${input.cloneFromKey}.` : "Created in the Agent Designer.",
+        createdById: actor.id,
+      },
+    });
+  }
+  await logAudit({
+    organizationId,
+    actorId: actor.id,
+    actorType: actor.type ?? "USER",
+    action: "agent.definition.created",
+    resourceType: "AgentDefinition",
+    resourceId: row?.id ?? agentKey,
+    afterJson: { agentKey, name, clonedFrom: input.cloneFromKey ?? null } as never,
+    metadata: { source: "agent-designer" } as never,
+  });
+  return { agentKey, name };
+}
+
 // ── Draft + publish (Agent Designer) ─────────────────────────────────
 
 /** Save an in-progress edit to draftJson (no behaviour change until publish).
