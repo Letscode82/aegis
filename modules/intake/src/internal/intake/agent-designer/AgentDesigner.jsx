@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { C, F, M, SR } from "@aegis/ui";
 import { useToast } from "@aegis/ui";
+import { diffAgentDocuments } from "../../agents/okf/diff";
 
 // ── Agent Designer (oKF-2) ───────────────────────────────────────────
 //
@@ -55,12 +56,29 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
   // AG3 — eval suite: {requirePassing, cases[]} + last run results.
   const [evals, setEvals] = useState({ requirePassing: false, cases: [] });
   const [evalRun, setEvalRun] = useState(null); // {loading}|{results,passed,total,allPass}|{error}
+  // AG4 — a version compared to the current draft, and 30-day performance.
+  const [diffView, setDiffView] = useState(null); // {version, changes[]}
+  const [perf, setPerf] = useState(null);
 
   useEffect(() => {
     fetch(`/api/admin/agents/${agentKey}/evals`).then((r) => r.json())
       .then((d) => { if (d?.ok && d.evals) setEvals({ requirePassing: !!d.evals.requirePassing, cases: Array.isArray(d.evals.cases) ? d.evals.cases : [] }); })
       .catch(() => {});
+    fetch(`/api/intake/agent-metrics?days=30`).then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.agents) setPerf(d.agents.find((x) => x.agentId === agentKey) || null); })
+      .catch(() => {});
   }, [agentKey]);
+
+  // AG4 — field-level diff of a historical version against the current draft.
+  const compareVersion = async (v) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/agents/${agentKey}/versions?version=${v}`);
+      const d = await r.json();
+      if (!r.ok || !d.ok || !d.document) throw new Error(d.error || "Could not load that version");
+      setDiffView({ version: v, changes: diffAgentDocuments(d.document, doc) });
+    } catch (e) { toast.error(String(e.message || e)); } finally { setBusy(false); }
+  };
 
   const addCase = () => setEvals((e) => ({ ...e, cases: [...e.cases, { id: `case-${Date.now()}`, name: `Case ${e.cases.length + 1}`, input: { type: "", desc: "" }, assertion: { type: "contains", value: "" } }] }));
   const setCase = (i, patch) => setEvals((e) => ({ ...e, cases: e.cases.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
@@ -220,6 +238,11 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
           <div>
             <div style={{ fontSize: 15, fontFamily: SR, color: C.t1 }}>⚙ Agent Designer</div>
             <div style={{ fontSize: 10, fontFamily: M, color: C.t3, marginTop: 1 }}>{agentName || agentKey} · <span style={{ color: C.t4 }}>{agentKey}</span></div>
+            {perf && perf.produced > 0 && (
+              <div style={{ fontSize: 9.5, fontFamily: M, color: C.t4, marginTop: 2 }}>
+                30d · {perf.produced} rec{perf.produced === 1 ? "" : "s"} · {Math.round((perf.acceptRate || 0) * 100)}% accepted{perf.avgConfidence != null ? ` · ${Math.round(perf.avgConfidence * 100)}% avg conf` : ""}{perf.degradedRate ? ` · ${Math.round(perf.degradedRate * 100)}% degraded` : ""}
+              </div>
+            )}
           </div>
           <button onClick={onClose} style={{ background: "transparent", border: "none", color: C.t3, fontSize: 20, cursor: "pointer", lineHeight: 1 }}>×</button>
         </div>
@@ -448,9 +471,29 @@ export function AgentDesigner({ agentKey, agentName, onClose }) {
                         {v.changeLog && <div style={{ fontSize: 10, color: C.t3, fontFamily: F }}>{v.changeLog}</div>}
                         <div style={{ fontSize: 8.5, color: C.t4, fontFamily: M }}>{v.bodyHash.slice(0, 16)}…</div>
                       </div>
-                      <button onClick={() => revert(v.version)} disabled={busy} style={{ background: "transparent", border: `1px solid ${C.tl}`, color: C.tl, fontFamily: M, fontSize: 9.5, padding: "5px 10px", borderRadius: 3, cursor: "pointer" }}>Revert to this</button>
+                      <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                        <button onClick={() => compareVersion(v.version)} disabled={busy} title="See what changed vs the current draft" style={{ background: "transparent", border: `1px solid ${C.cy}`, color: C.cy, fontFamily: M, fontSize: 9.5, padding: "5px 10px", borderRadius: 3, cursor: "pointer" }}>Compare</button>
+                        <button onClick={() => revert(v.version)} disabled={busy} style={{ background: "transparent", border: `1px solid ${C.tl}`, color: C.tl, fontFamily: M, fontSize: 9.5, padding: "5px 10px", borderRadius: 3, cursor: "pointer" }}>Revert to this</button>
+                      </div>
                     </div>
                   ))}
+                  {diffView && (
+                    <div style={{ marginTop: 12, border: `1px solid ${C.br}`, borderRadius: 6, padding: "10px 12px", background: C.bg }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                        <span style={{ fontSize: 11, fontFamily: M, color: C.t2 }}>v{diffView.version} → current draft · {diffView.changes.length} change{diffView.changes.length === 1 ? "" : "s"}</span>
+                        <button onClick={() => setDiffView(null)} style={{ background: "transparent", border: "none", color: C.t4, cursor: "pointer", fontSize: 14 }}>×</button>
+                      </div>
+                      {diffView.changes.length === 0 ? (
+                        <div style={{ fontSize: 11, fontFamily: M, color: C.t4 }}>No differences — the current draft matches v{diffView.version}.</div>
+                      ) : diffView.changes.map((c, i) => (
+                        <div key={i} style={{ padding: "6px 0", borderBottom: `1px solid ${C.br}33` }}>
+                          <div style={{ fontSize: 10, fontFamily: M, color: C.cy, marginBottom: 2 }}>{c.label}</div>
+                          <div style={{ fontSize: 10.5, fontFamily: M, color: C.rd, whiteSpace: "pre-wrap" }}>− {c.from}</div>
+                          <div style={{ fontSize: 10.5, fontFamily: M, color: C.gn, whiteSpace: "pre-wrap" }}>+ {c.to}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </div>
